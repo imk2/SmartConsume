@@ -90,6 +90,8 @@
     packetCount: 0,
     lastZone: null, // Tracks transitions across "normal" | "near" | "overload"
     autoShedNotice: null,
+    alarmDismissed: false,
+    alarmMuted: false,
     eventLog: [],
     autoTimerId: null,
   };
@@ -176,6 +178,7 @@
   }
 
   function formatNumber(num) {
+    if (!Number.isFinite(num)) return "0";
     return Math.round(num).toLocaleString("en-US");
   }
 
@@ -675,12 +678,246 @@
   };
 
   /* ========================================================================
+     6b. Overload Alarm Banner, Web Audio Beep & Flashing Tab Alert
+     ======================================================================== */
+  const AlarmAudio = {
+    audioCtx: null,
+    intervalId: null,
+    isRunning: false,
+    hasPlayedCurrentCycle: false,
+    activeVoices: new Set(),
+
+    ensureContext() {
+      if (this.audioCtx) return this.audioCtx;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      try {
+        this.audioCtx = new AudioCtx();
+      } catch (_) {
+        this.audioCtx = null;
+      }
+      return this.audioCtx;
+    },
+
+    unlock() {
+      const ctx = this.ensureContext();
+      if (!ctx) return null;
+      if (ctx.state === "suspended") {
+        ctx.resume()
+          .then(() => {
+            if (this.isRunning && !this.hasPlayedCurrentCycle && ctx.state === "running") {
+              this.playBeepPulse();
+            }
+          })
+          .catch(() => {});
+      }
+      return ctx;
+    },
+
+    playBeepPulse() {
+      const ctx = this.audioCtx;
+      if (!ctx || ctx.state !== "running") {
+        return;
+      }
+      this.hasPlayedCurrentCycle = true;
+
+      try {
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(880, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.15, now + 0.012);
+        gain.gain.setValueAtTime(0.15, now + 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        const voice = { osc, gain };
+        this.activeVoices.add(voice);
+        osc.onended = () => {
+          this.activeVoices.delete(voice);
+          try {
+            osc.disconnect();
+            gain.disconnect();
+          } catch (_) {}
+        };
+
+        osc.start(now);
+        osc.stop(now + 0.2);
+      } catch (_) {}
+    },
+
+    start() {
+      if (this.isRunning) return;
+      this.isRunning = true;
+      this.hasPlayedCurrentCycle = false;
+      this.unlock();
+      this.playBeepPulse();
+      this.intervalId = window.setInterval(() => {
+        this.playBeepPulse();
+      }, 1000);
+    },
+
+    stop() {
+      if (this.intervalId !== null) {
+        window.clearInterval(this.intervalId);
+        this.intervalId = null;
+      }
+      this.isRunning = false;
+      this.hasPlayedCurrentCycle = false;
+
+      const ctx = this.audioCtx;
+      this.activeVoices.forEach((voice) => {
+        try {
+          if (ctx) {
+            const now = ctx.currentTime;
+            voice.gain.gain.cancelScheduledValues(now);
+            voice.gain.gain.setValueAtTime(0.0001, now);
+          }
+          voice.osc.stop();
+          voice.osc.disconnect();
+          voice.gain.disconnect();
+        } catch (_) {}
+      });
+      this.activeVoices.clear();
+    },
+  };
+
+  const TabTitleAlert = {
+    originalTitle: "SmartIOT — Smart Energy Monitoring & Load-Shedding Dashboard",
+    intervalId: null,
+    isFlashing: false,
+    showAlertFrame: true,
+    latestWatts: 0,
+    latestThreshold: DEFAULT_CONFIG.thresholdWatts,
+
+    captureOriginalTitle() {
+      if (document.title) {
+        this.originalTitle = document.title;
+      }
+    },
+
+    formatWattageTitle() {
+      return `${formatNumber(this.latestWatts)} W > ${formatNumber(this.latestThreshold)} W — SmartIOT`;
+    },
+
+    applyCurrentFrame() {
+      document.title = this.showAlertFrame
+        ? "⚠️ OVERLOAD ALERT!"
+        : this.formatWattageTitle();
+    },
+
+    update(isOverload, metrics) {
+      if (!isOverload) {
+        this.stop();
+        return;
+      }
+
+      this.latestWatts = metrics.totalWatts;
+      this.latestThreshold = metrics.threshold;
+
+      if (!this.isFlashing) {
+        this.isFlashing = true;
+        this.showAlertFrame = true;
+        this.applyCurrentFrame();
+        this.intervalId = window.setInterval(() => {
+          this.showAlertFrame = !this.showAlertFrame;
+          this.applyCurrentFrame();
+        }, 1000);
+      } else if (!this.showAlertFrame) {
+        this.applyCurrentFrame();
+      }
+    },
+
+    stop() {
+      if (this.intervalId !== null) {
+        window.clearInterval(this.intervalId);
+        this.intervalId = null;
+      }
+      this.isFlashing = false;
+      this.showAlertFrame = true;
+      if (document.title !== this.originalTitle) {
+        document.title = this.originalTitle;
+      }
+    },
+  };
+
+  function syncAlarmBannerOffset(isVisible) {
+    const banner = dom["overload-alarm-banner"];
+    if (!banner) return;
+    if (isVisible) {
+      const height = banner.offsetHeight;
+      document.body.style.paddingTop = height > 0 ? `${height}px` : "";
+    } else {
+      document.body.style.paddingTop = "";
+    }
+  }
+
+  function syncOverloadAlarm(metrics) {
+    const isOverload = Boolean(metrics && metrics.isOverload);
+
+    if (!isOverload) {
+      state.alarmDismissed = false;
+    }
+
+    const showBanner = isOverload && !state.alarmDismissed;
+    const banner = dom["overload-alarm-banner"];
+
+    if (banner) {
+      if (isOverload) {
+        const excessWatts = Math.max(0, Math.round(metrics.totalWatts - metrics.threshold));
+        dom["alarm-banner-text"].textContent =
+          `OVERLOAD ALARM: ${formatNumber(metrics.totalWatts)} W exceeds ` +
+          `${formatNumber(metrics.threshold)} W limit (+${formatNumber(excessWatts)} W)`;
+      }
+
+      const fryerOff = !state.appliances.fryer.enabled || metrics.fryerWatts === 0;
+      dom["btn-alarm-shed-fryer"].disabled = fryerOff;
+      dom["btn-alarm-shed-fryer"].title = fryerOff
+        ? "Air Fryer is already OFF"
+        : "Immediately switch Air Fryer OFF to shed load";
+
+      dom["btn-alarm-mute"].classList.toggle("is-muted", state.alarmMuted);
+      dom["btn-alarm-mute"].setAttribute("aria-pressed", state.alarmMuted ? "true" : "false");
+      dom["alarm-mute-label"].textContent = state.alarmMuted ? "Unmute" : "Mute";
+      dom["alarm-mute-icon-on"].classList.toggle("hidden", state.alarmMuted);
+      dom["alarm-mute-icon-off"].classList.toggle("hidden", !state.alarmMuted);
+
+      banner.classList.toggle("is-visible", showBanner);
+      banner.setAttribute("aria-hidden", showBanner ? "false" : "true");
+      syncAlarmBannerOffset(showBanner);
+    }
+
+    const shouldBeep = isOverload && !state.alarmMuted && !state.alarmDismissed;
+    if (shouldBeep) {
+      AlarmAudio.start();
+    } else {
+      AlarmAudio.stop();
+    }
+
+    TabTitleAlert.update(isOverload, metrics);
+  }
+
+  /* ========================================================================
      7. DOM Cache & UI Rendering
      ======================================================================== */
   const dom = {};
 
   function cacheDom() {
     const ids = [
+      "overload-alarm-banner",
+      "alarm-banner-text",
+      "btn-alarm-shed-fryer",
+      "btn-alarm-mute",
+      "alarm-mute-icon-on",
+      "alarm-mute-icon-off",
+      "alarm-mute-label",
+      "btn-alarm-dismiss",
       "sim-mode-pill",
       "sim-mode-pill-text",
       "btn-preset-overload",
@@ -1020,6 +1257,9 @@
     dom["mqtt-packet-counter"].textContent = `Packet #${state.packetCount}`;
     const packet = TelemetryEngine.buildMqttPacket(metrics);
     dom["mqtt-payload"].textContent = JSON.stringify(packet, null, 2);
+
+    // 9. Top Overload Alarm Banner, Web Audio Beep & Flashing Tab Title
+    syncOverloadAlarm(metrics);
   }
 
   function recordChartPoint(metrics) {
@@ -1107,7 +1347,11 @@
     state.sessionKwh = 0;
     state.sessionCostAed = 0;
     state.autoShedNotice = null;
+    state.alarmDismissed = false;
+    state.alarmMuted = false;
     state.lastZone = null;
+    AlarmAudio.stop();
+    TabTitleAlert.stop();
     SensorSimulator.stopAutoLoop();
     hideValidationNotice();
 
@@ -1117,6 +1361,33 @@
   }
 
   function bindEvents() {
+    const unlockOnGesture = () => {
+      AlarmAudio.unlock();
+    };
+    ["pointerdown", "keydown", "click", "touchstart"].forEach((evtName) => {
+      document.addEventListener(evtName, unlockOnGesture, { capture: true, passive: true });
+    });
+
+    dom["btn-alarm-shed-fryer"].addEventListener("click", () => {
+      if (TelemetryEngine.shedAirFryer("Alarm Banner")) {
+        state.autoShedNotice = null;
+        updateAll(true);
+      }
+    });
+
+    dom["btn-alarm-mute"].addEventListener("click", () => {
+      AlarmAudio.unlock();
+      state.alarmMuted = !state.alarmMuted;
+      const metrics = TelemetryEngine.computeMetrics();
+      syncOverloadAlarm(metrics);
+    });
+
+    dom["btn-alarm-dismiss"].addEventListener("click", () => {
+      state.alarmDismissed = true;
+      const metrics = TelemetryEngine.computeMetrics();
+      syncOverloadAlarm(metrics);
+    });
+
     dom["btn-dismiss-validation"].addEventListener("click", hideValidationNotice);
 
     Object.keys(APPLIANCE_SPECS).forEach((id) => {
@@ -1459,6 +1730,9 @@
         metrics.threshold,
         metrics.nearThresholdWatts
       );
+      if (dom["overload-alarm-banner"] && dom["overload-alarm-banner"].classList.contains("is-visible")) {
+        syncAlarmBannerOffset(true);
+      }
     });
   }
 
@@ -1467,6 +1741,7 @@
      ======================================================================== */
   function init() {
     cacheDom();
+    TabTitleAlert.captureOriginalTitle();
     GaugeRenderer.initStaticTracks();
     bindEvents();
     const initialMetrics = TelemetryEngine.computeMetrics();

@@ -52,8 +52,170 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+body {
+  transition: padding-top 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .hidden {
   display: none !important;
+}
+
+/* Fixed Top-of-Browser Overload Alarm Banner */
+.overload-alarm-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9999;
+  background: linear-gradient(90deg, #991b1b 0%, #dc2626 50%, #b91c1c 100%);
+  border-bottom: 1px solid rgba(254, 202, 202, 0.65);
+  box-shadow: 0 10px 30px rgba(220, 38, 38, 0.48);
+  color: #ffffff;
+  transform: translateY(-110%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    visibility 0s linear 0.32s;
+}
+
+.overload-alarm-banner.is-visible {
+  transform: translateY(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    visibility 0s linear 0s;
+}
+
+.alarm-banner-inner {
+  max-width: 1340px;
+  margin: 0 auto;
+  padding: 10px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.alarm-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.alarm-icon-wrap {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  animation: alarm-icon-pulse 1s ease-in-out infinite;
+}
+
+.alarm-icon-wrap svg {
+  width: 18px;
+  height: 18px;
+}
+
+@keyframes alarm-icon-pulse {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.72);
+  }
+  65% {
+    transform: scale(1.08);
+    box-shadow: 0 0 0 9px rgba(255, 255, 255, 0);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+.alarm-text-group {
+  min-width: 0;
+}
+
+.alarm-banner-text {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  line-height: 1.35;
+}
+
+.alarm-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.alarm-btn-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.btn-alarm-primary {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.btn-alarm-primary:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #fee2e2;
+}
+
+.btn-alarm-mute {
+  background: rgba(15, 23, 42, 0.36);
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #ffffff;
+}
+
+.btn-alarm-mute:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.54);
+  border-color: #ffffff;
+}
+
+.btn-alarm-mute.is-muted {
+  background: rgba(15, 23, 42, 0.68);
+  border-color: #fde047;
+  color: #fef08a;
+}
+
+.btn-alarm-dismiss {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.38);
+  color: #ffffff;
+}
+
+.btn-alarm-dismiss:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.btn-alarm-primary:focus-visible,
+.btn-alarm-mute:focus-visible,
+.btn-alarm-dismiss:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .app-shell {
@@ -1606,6 +1768,15 @@ input:focus-visible + .switch-track {
 }
 
 @media (max-width: 600px) {
+  .alarm-banner-inner {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .alarm-banner-text {
+    font-size: 0.82rem;
+  }
+
   .app-shell {
     padding: 16px 14px 32px;
   }
