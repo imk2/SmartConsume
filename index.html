@@ -8,7 +8,7 @@
   <script src="script.js" defer></script>
 </head>
 <body>
-  <!-- Fixed Top-of-Browser Overload Alarm Banner -->
+  <!-- Fixed Top-of-Browser Overload Countdown / Alarm Banner -->
   <div
     id="overload-alarm-banner"
     class="overload-alarm-banner"
@@ -28,14 +28,18 @@
         </span>
         <div class="alarm-text-group">
           <strong id="alarm-banner-text" class="alarm-banner-text">
-            OVERLOAD ALARM: 0 W exceeds 3,000 W limit (+0 W)
+            OVERLOAD DETECTED (3,580 W &gt; 3,000 W) — Alarm &amp; Eco-Relay triggering in 10s...
           </strong>
+          <span id="alarm-banner-subtext" class="alarm-banner-subtext hidden"></span>
         </div>
       </div>
 
       <div class="alarm-banner-actions">
         <button type="button" id="btn-alarm-shed-fryer" class="btn btn-sm btn-alarm-primary">
           Switch Air Fryer OFF
+        </button>
+        <button type="button" id="btn-alarm-shed-ac-eco" class="btn btn-sm btn-alarm-dismiss">
+          Set AC to 26°C Eco
         </button>
         <button type="button" id="btn-alarm-mute" class="btn btn-sm btn-alarm-mute" aria-pressed="false">
           <svg id="alarm-mute-icon-on" class="alarm-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -51,7 +55,7 @@
           <span id="alarm-mute-label">Mute</span>
         </button>
         <button type="button" id="btn-alarm-dismiss" class="btn btn-sm btn-alarm-dismiss">
-          Dismiss
+          Acknowledge
         </button>
       </div>
     </div>
@@ -205,7 +209,7 @@
           </div>
 
           <div class="relay-controls">
-            <label class="switch-control" for="auto-shed-toggle" title="Automatically switch Air Fryer OFF or AC to Eco Mode when Total > Threshold">
+            <label class="switch-control" for="auto-shed-toggle" title="Automatically switch Air Fryer OFF or AC to 26°C Eco Mode after sustained overload">
               <input type="checkbox" id="auto-shed-toggle">
               <span class="switch-track" aria-hidden="true"></span>
               <span class="switch-label">Auto Load-Shedding</span>
@@ -215,8 +219,14 @@
               <button type="button" id="btn-shed-fryer" class="btn btn-warning">
                 Switch Air Fryer OFF
               </button>
-              <button type="button" id="btn-shed-ac-eco" class="btn btn-amber">
+              <button type="button" id="btn-shed-ac-eco" class="btn btn-amber" title="Switches Air Conditioner to 26°C Eco Mode (800 W)">
                 Set AC to Eco Mode (&le; 800 W)
+              </button>
+              <button type="button" id="btn-relay-mute-alarm" class="btn btn-ghost btn-mute-inline" aria-pressed="false" title="Mute or unmute audible overload alarm">
+                <span id="relay-mute-label">Mute Alarm</span>
+              </button>
+              <button type="button" id="btn-test-beep" class="btn btn-secondary btn-test-beep" title="Play a dual-tone 880 Hz / 660 Hz test beep">
+                Test Beep
               </button>
               <button type="button" id="btn-dismiss-shed-notice" class="btn btn-ghost hidden">
                 Dismiss Notice
@@ -246,7 +256,7 @@
         </div>
 
         <div class="appliances-grid">
-          <!-- 1. Air Conditioner -->
+          <!-- 1. Air Conditioner (Temperature Control 20°C–24°C + 26°C Eco) -->
           <article id="card-ac" class="panel appliance-card is-on zone-normal">
             <div class="appliance-top">
               <div class="appliance-identity">
@@ -259,7 +269,7 @@
                 </div>
                 <div>
                   <h3>Air Conditioner</h3>
-                  <span class="appliance-range">0 &ndash; 2,500 W · Default 1,400 W</span>
+                  <span class="appliance-range">20°C &ndash; 24°C + 26°C Eco · 800 &ndash; 2,500 W</span>
                 </div>
               </div>
 
@@ -275,40 +285,63 @@
 
             <div class="appliance-readout-row">
               <div>
-                <span id="watts-ac" class="appliance-watts">1,400 W</span>
+                <div class="appliance-primary-readout">
+                  <span id="temp-ac" class="appliance-mode-pill">24°C</span>
+                  <span id="watts-ac" class="appliance-watts">1,400 W</span>
+                </div>
                 <p id="meta-ac" class="appliance-meta">1.40 kW · 6.09 A · 0.41 AED/hr</p>
               </div>
               <div class="appliance-badges-col">
                 <span id="share-badge-ac" class="share-pill">88.6% of total</span>
-                <label class="eco-chip-toggle" for="toggle-ac-eco" title="Caps AC output to 800 W for energy-saving load reduction">
+                <label class="eco-chip-toggle" for="toggle-ac-eco" title="Switches AC to 26°C Eco Mode (800 W)">
                   <input type="checkbox" id="toggle-ac-eco">
-                  <span id="badge-ac-eco" class="eco-chip">Eco Mode</span>
+                  <span id="badge-ac-eco" class="eco-chip">Eco 26°C</span>
                 </label>
               </div>
             </div>
 
-            <div class="appliance-inputs">
-              <input
-                type="range"
-                id="slider-ac"
-                class="watt-slider"
-                min="0"
-                max="2500"
-                step="10"
-                value="1400"
-                aria-label="Air Conditioner wattage slider"
-              >
-              <div class="numeric-box">
+            <div class="control-block">
+              <div class="temp-stepper-row">
+                <button type="button" id="btn-ac-temp-down" class="stepper-btn" aria-label="Decrease AC temperature by 1°C" title="Cooler (-1°C)">&minus;</button>
                 <input
-                  type="number"
-                  id="input-ac"
-                  min="0"
-                  max="2500"
+                  type="range"
+                  id="slider-ac-temp"
+                  class="watt-slider"
+                  min="20"
+                  max="26"
                   step="1"
-                  value="1400"
-                  aria-label="Air Conditioner wattage numeric input"
+                  value="24"
+                  aria-label="Air Conditioner temperature slider in degrees Celsius"
                 >
-                <span class="unit-suffix">W</span>
+                <button type="button" id="btn-ac-temp-up" class="stepper-btn" aria-label="Increase AC temperature by 1°C" title="Warmer (+1°C)">+</button>
+                <span id="ac-temp-badge" class="temp-readout-tag">24°C</span>
+              </div>
+
+              <div class="preset-pills-grid" role="group" aria-label="Air Conditioner temperature presets">
+                <button type="button" class="preset-pill-btn" data-ac-temp="20">
+                  <strong>20°C</strong>
+                  <span>Max · 2,500 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-ac-temp="21">
+                  <strong>21°C</strong>
+                  <span>2,200 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-ac-temp="22">
+                  <strong>22°C</strong>
+                  <span>1,900 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-ac-temp="23">
+                  <strong>23°C</strong>
+                  <span>1,650 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn is-active" data-ac-temp="24">
+                  <strong>24°C</strong>
+                  <span>Default · 1,400 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn preset-eco" data-ac-temp="26">
+                  <strong>26°C Eco</strong>
+                  <span>800 W</span>
+                </button>
               </div>
             </div>
 
@@ -323,7 +356,7 @@
             </div>
           </article>
 
-          <!-- 2. Refrigerator -->
+          <!-- 2. Refrigerator (Cooling Level Control 1 to 5) -->
           <article id="card-fridge" class="panel appliance-card is-on zone-normal">
             <div class="appliance-top">
               <div class="appliance-identity">
@@ -335,7 +368,7 @@
                 </div>
                 <div>
                   <h3>Refrigerator</h3>
-                  <span class="appliance-range">0 &ndash; 400 W · Default 180 W</span>
+                  <span class="appliance-range">Level 1 &ndash; Level 5 · 120 &ndash; 400 W</span>
                 </div>
               </div>
 
@@ -351,6 +384,7 @@
 
             <div class="appliance-readout-row">
               <div>
+                <span id="level-fridge" class="appliance-mode-label">Level 2 &mdash; Standard</span>
                 <span id="watts-fridge" class="appliance-watts">180 W</span>
                 <p id="meta-fridge" class="appliance-meta">0.18 kW · 0.78 A · 0.05 AED/hr</p>
               </div>
@@ -360,28 +394,43 @@
               </div>
             </div>
 
-            <div class="appliance-inputs">
-              <input
-                type="range"
-                id="slider-fridge"
-                class="watt-slider"
-                min="0"
-                max="400"
-                step="5"
-                value="180"
-                aria-label="Refrigerator wattage slider"
-              >
-              <div class="numeric-box">
+            <div class="control-block">
+              <div class="level-slider-row">
+                <span class="slider-end-tag">L1</span>
                 <input
-                  type="number"
-                  id="input-fridge"
-                  min="0"
-                  max="400"
+                  type="range"
+                  id="slider-fridge-level"
+                  class="watt-slider"
+                  min="1"
+                  max="5"
                   step="1"
-                  value="180"
-                  aria-label="Refrigerator wattage numeric input"
+                  value="2"
+                  aria-label="Refrigerator cooling level slider (1 to 5)"
                 >
-                <span class="unit-suffix">W</span>
+                <span class="slider-end-tag">L5</span>
+              </div>
+
+              <div class="level-buttons-grid" role="group" aria-label="Refrigerator cooling level presets">
+                <button type="button" class="preset-pill-btn" data-fridge-level="1" title="Level 1 (Mild Cool) — 120 W">
+                  <strong>Level 1</strong>
+                  <span>120 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn is-active" data-fridge-level="2" title="Level 2 (Standard / Default) — 180 W">
+                  <strong>Level 2</strong>
+                  <span>180 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fridge-level="3" title="Level 3 (Medium Cold) — 250 W">
+                  <strong>Level 3</strong>
+                  <span>250 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fridge-level="4" title="Level 4 (Extra Cold) — 320 W">
+                  <strong>Level 4</strong>
+                  <span>320 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fridge-level="5" title="Level 5 (Max Freeze) — 400 W">
+                  <strong>Level 5</strong>
+                  <span>400 W</span>
+                </button>
               </div>
             </div>
 
@@ -396,7 +445,7 @@
             </div>
           </article>
 
-          <!-- 3. Air Fryer -->
+          <!-- 3. Air Fryer (Food Cooking Presets) -->
           <article id="card-fryer" class="panel appliance-card is-off zone-off">
             <div class="appliance-top">
               <div class="appliance-identity">
@@ -408,7 +457,7 @@
                 </div>
                 <div>
                   <h3>Air Fryer</h3>
-                  <span class="appliance-range">0 &ndash; 1,800 W · Default 0 W</span>
+                  <span class="appliance-range">Food Cooking Presets · 0 &ndash; 1,800 W</span>
                 </div>
               </div>
 
@@ -424,6 +473,7 @@
 
             <div class="appliance-readout-row">
               <div>
+                <span id="mode-fryer" class="appliance-mode-label">Off / Standby</span>
                 <span id="watts-fryer" class="appliance-watts">0 W</span>
                 <p id="meta-fryer" class="appliance-meta">0.00 kW · 0.00 A · 0.00 AED/hr</p>
               </div>
@@ -433,28 +483,32 @@
               </div>
             </div>
 
-            <div class="appliance-inputs">
-              <input
-                type="range"
-                id="slider-fryer"
-                class="watt-slider"
-                min="0"
-                max="1800"
-                step="10"
-                value="0"
-                aria-label="Air Fryer wattage slider"
-              >
-              <div class="numeric-box">
-                <input
-                  type="number"
-                  id="input-fryer"
-                  min="0"
-                  max="1800"
-                  step="1"
-                  value="0"
-                  aria-label="Air Fryer wattage numeric input"
-                >
-                <span class="unit-suffix">W</span>
+            <div class="control-block">
+              <div class="food-presets-grid" role="group" aria-label="Air Fryer food cooking presets">
+                <button type="button" class="preset-pill-btn preset-off is-active" data-fryer-preset="off">
+                  <strong>Off / Standby</strong>
+                  <span>0 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fryer-preset="reheat">
+                  <strong>Reheat / Warm (160°C)</strong>
+                  <span>900 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fryer-preset="vegetables">
+                  <strong>Vegetables (180°C)</strong>
+                  <span>1,200 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fryer-preset="fries">
+                  <strong>Potato / Fries (190°C)</strong>
+                  <span>1,500 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fryer-preset="chicken">
+                  <strong>Chicken / Wings (200°C)</strong>
+                  <span>1,700 W</span>
+                </button>
+                <button type="button" class="preset-pill-btn" data-fryer-preset="steak">
+                  <strong>Steak / Grill (200°C)</strong>
+                  <span>1,800 W</span>
+                </button>
               </div>
             </div>
 
@@ -501,7 +555,7 @@
             <div>
               <span class="clo-tag">CLO7 · Sensor Configuration</span>
               <h2 id="clo7-heading">IoT Sensor Configuration</h2>
-              <p class="panel-subtitle">Configure sampling cadence, voltage reference, overload limit, and simulation mode.</p>
+              <p class="panel-subtitle">Configure sampling cadence, voltage reference, overload limit, alarm delay, and tariff.</p>
             </div>
           </div>
 
@@ -554,8 +608,24 @@
                   <input type="number" id="config-threshold" min="200" max="10000" step="50" value="3000">
                   <span class="unit-suffix">W</span>
                 </div>
-                <span class="config-hint">Triggers alert when Total &gt; Limit</span>
+                <span class="config-hint">Triggers countdown when Total &gt; Limit</span>
               </div>
+            </div>
+
+            <div class="config-group">
+              <label class="config-label" for="config-overload-delay">Overload Alarm Delay (sec)</label>
+              <div class="delay-control-row">
+                <div class="delay-presets" role="group" aria-label="Overload alarm delay presets">
+                  <button type="button" class="delay-preset-btn" data-delay="5">5s</button>
+                  <button type="button" class="delay-preset-btn is-active" data-delay="10">10s</button>
+                  <button type="button" class="delay-preset-btn" data-delay="15">15s</button>
+                </div>
+                <div class="numeric-box full-width">
+                  <input type="number" id="config-overload-delay" min="1" max="60" step="1" value="10">
+                  <span class="unit-suffix">sec</span>
+                </div>
+              </div>
+              <span class="config-hint">Sustained overload timer (1&ndash;60s) before beep alarm &amp; Eco-Relay trigger</span>
             </div>
 
             <div class="config-group">
