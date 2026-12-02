@@ -5,8 +5,9 @@
  * or live networking hardware). Simulates an ESP32 node reading SCT-013
  * (AC current) and ZMPT101B (AC line voltage) sensors, physical appliance presets
  * (AC temperature °C, Refrigerator cooling levels 1–5, Air Fryer food modes),
- * a 2-phase configurable overload delay countdown with Web Audio dual-tone
- * alarm, Virtual Eco-Relay load-shedding, and timestamped telemetry logging.
+ * a 2-phase configurable overload delay countdown with Web Audio repeating
+ * single-beep alarm (1.2s pulse), Priority Auto-Eco load-shedding, and
+ * timestamped telemetry logging.
  */
 (function () {
   "use strict";
@@ -15,30 +16,28 @@
      1. Specifications, Physical Appliance Presets & Default Constants
      ======================================================================== */
   const AC_TEMP_PRESETS = {
-    20: { tempC: 20, watts: 2500, label: "20°C (Max Cool)", eco: false },
-    21: { tempC: 21, watts: 2200, label: "21°C", eco: false },
-    22: { tempC: 22, watts: 1900, label: "22°C", eco: false },
-    23: { tempC: 23, watts: 1650, label: "23°C", eco: false },
-    24: { tempC: 24, watts: 1400, label: "24°C (Default)", eco: false },
-    25: { tempC: 25, watts: 1100, label: "25°C (Light Eco)", eco: false },
-    26: { tempC: 26, watts: 800, label: "26°C (Eco Mode)", eco: true },
+    24: { tempC: 24, watts: 800, label: "24°C (Eco)", eco: true },
+    23: { tempC: 23, watts: 1100, label: "23°C", eco: false },
+    22: { tempC: 22, watts: 1400, label: "22°C (Default)", eco: false },
+    21: { tempC: 21, watts: 1850, label: "21°C", eco: false },
+    20: { tempC: 20, watts: 2300, label: "20°C (Max Cool)", eco: false },
   };
 
   const FRIDGE_LEVEL_PRESETS = {
-    1: { level: 1, watts: 120, name: "Mild Cool", label: "Level 1 — Mild Cool" },
-    2: { level: 2, watts: 180, name: "Standard", label: "Level 2 — Standard" },
-    3: { level: 3, watts: 250, name: "Medium Cold", label: "Level 3 — Medium Cold" },
-    4: { level: 4, watts: 320, name: "Extra Cold", label: "Level 4 — Extra Cold" },
-    5: { level: 5, watts: 400, name: "Max Freeze", label: "Level 5 — Max Freeze" },
+    1: { level: 1, watts: 100, name: "Light Cool", label: "Level 1 — Light Cool" },
+    2: { level: 2, watts: 140, name: "Cool", label: "Level 2 — Cool" },
+    3: { level: 3, watts: 180, name: "Default", label: "Level 3 — Default" },
+    4: { level: 4, watts: 260, name: "Cold", label: "Level 4 — Cold" },
+    5: { level: 5, watts: 360, name: "Max Freeze", label: "Level 5 — Max Freeze" },
   };
 
   const FRYER_FOOD_PRESETS = {
-    off: { id: "off", label: "Off / Standby", watts: 0 },
-    reheat: { id: "reheat", label: "Reheat / Warm (160°C)", watts: 900 },
-    vegetables: { id: "vegetables", label: "Vegetables (180°C)", watts: 1200 },
-    fries: { id: "fries", label: "Potato / Fries (190°C)", watts: 1500 },
-    chicken: { id: "chicken", label: "Chicken / Wings (200°C)", watts: 1700 },
-    steak: { id: "steak", label: "Steak / Grill (200°C)", watts: 1800 },
+    off: { id: "off", label: "Off / Standby", shortLabel: "Off", watts: 0 },
+    reheat: { id: "reheat", label: "Reheat", shortLabel: "Reheat", watts: 900 },
+    fish: { id: "fish", label: "Fish / Seafood", shortLabel: "Fish / Seafood", watts: 1200 },
+    fries: { id: "fries", label: "Potato / Fries", shortLabel: "Potato / Fries", watts: 1500 },
+    chicken: { id: "chicken", label: "Chicken", shortLabel: "Chicken", watts: 1700 },
+    steak: { id: "steak", label: "Steak / Meat", shortLabel: "Steak / Meat", watts: 1800 },
   };
 
   const APPLIANCE_SPECS = {
@@ -46,25 +45,30 @@
       id: "ac",
       name: "Air Conditioner",
       minTempC: 20,
-      maxTempC: 26,
-      defaultTempC: 24,
-      ecoTempC: 26,
+      maxTempC: 24,
+      defaultTempC: 22,
+      ecoTempC: 24,
       ecoCapWatts: 800,
-      maxWatts: 2500,
+      minWatts: 0,
+      maxWatts: 2300,
     },
     fridge: {
       id: "fridge",
       name: "Refrigerator",
       minLevel: 1,
       maxLevel: 5,
-      defaultLevel: 2,
-      maxWatts: 400,
+      defaultLevel: 3,
+      ecoLevel: 1,
+      ecoCapWatts: 100,
+      minWatts: 0,
+      maxWatts: 360,
     },
     fryer: {
       id: "fryer",
       name: "Air Fryer",
       defaultPresetId: "off",
-      defaultOnPresetId: "fries",
+      defaultOnPresetId: "chicken",
+      minWatts: 0,
       maxWatts: 1800,
     },
   };
@@ -79,7 +83,7 @@
     simulationMode: "manual", // "manual" | "auto"
     autoLoadShedding: false,
     tariffRate: 0.29, // DEWA Green Slab (0.23 + 0.06 fuel surcharge) in AED/kWh
-    overloadDelaySec: 10,
+    overloadDelaySec: 5,
   };
 
   const TARIFF_MIN = 0.01;
@@ -103,6 +107,7 @@
         watts: AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC].watts,
         lastActiveWatts: AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC].watts,
         ecoMode: false,
+        customWatts: false,
         preEcoTempC: APPLIANCE_SPECS.ac.defaultTempC,
       },
       fridge: {
@@ -111,6 +116,7 @@
         lastActiveLevel: APPLIANCE_SPECS.fridge.defaultLevel,
         watts: FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel].watts,
         lastActiveWatts: FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel].watts,
+        customWatts: false,
       },
       fryer: {
         enabled: false,
@@ -118,8 +124,11 @@
         lastActivePresetId: APPLIANCE_SPECS.fryer.defaultOnPresetId,
         watts: 0,
         lastActiveWatts: FRYER_FOOD_PRESETS[APPLIANCE_SPECS.fryer.defaultOnPresetId].watts,
+        customWatts: false,
       },
     },
+    openOrder: ["ac", "fridge"],
+    lastOpenedAppliance: "fridge",
     config: { ...DEFAULT_CONFIG },
     tariffSelection: "0.29",
     sessionKwh: 0,
@@ -152,10 +161,18 @@
    * Sanitizes numeric inputs against finite bounds [min, max].
    * Supports integer (decimals = 0) and decimal (e.g. tariff decimals = 2) inputs.
    */
-  function sanitizeNumericInput(rawValue, min, max, fallback, label, decimals = 0) {
+  function sanitizeNumericInput(rawValue, min, max, fallback, label, decimals = 0, badInput = false) {
     const trimmed = String(rawValue ?? "").trim();
     const factor = Math.pow(10, decimals);
     const fmt = (n) => (decimals > 0 ? n.toFixed(decimals) : formatNumber(n));
+
+    if (badInput) {
+      return {
+        value: fallback,
+        adjusted: true,
+        notice: `${label}: Invalid non-numeric input reset to ${fmt(fallback)}.`,
+      };
+    }
 
     if (trimmed === "") {
       return {
@@ -233,6 +250,20 @@
       minute: "2-digit",
       second: "2-digit",
     });
+  }
+
+  function markAppliancePowerState(applianceId, wasEnabled, isEnabled) {
+    if (!wasEnabled && isEnabled) {
+      state.openOrder = state.openOrder.filter((id) => id !== applianceId);
+      state.openOrder.push(applianceId);
+      state.lastOpenedAppliance = applianceId;
+    } else if (wasEnabled && !isEnabled) {
+      state.openOrder = state.openOrder.filter((id) => id !== applianceId);
+      if (state.lastOpenedAppliance === applianceId) {
+        state.lastOpenedAppliance =
+          state.openOrder.length > 0 ? state.openOrder[state.openOrder.length - 1] : null;
+      }
+    }
   }
 
   /**
@@ -343,42 +374,130 @@
     },
 
     /**
-     * Switches the Air Fryer OFF while preserving its previous active food preset.
+     * Returns a concise human-readable description of an appliance's active setting.
      */
-    shedAirFryer(sourceLabel) {
-      const fryer = state.appliances.fryer;
-      if (!fryer.enabled && fryer.watts === 0) {
-        return false;
+    describeApplianceForLog(applianceId) {
+      if (applianceId === "ac") {
+        const ac = state.appliances.ac;
+        const modeText = ac.customWatts
+          ? `${formatNumber(ac.watts)} W`
+          : `${ac.tempC}°C${ac.ecoMode ? " Eco" : ""} ${formatNumber(ac.watts)} W`;
+        return `Air Conditioner ON (${modeText})`;
       }
-      if (fryer.presetId && fryer.presetId !== "off") {
-        fryer.lastActivePresetId = fryer.presetId;
+      if (applianceId === "fridge") {
+        const fridge = state.appliances.fridge;
+        const modeText = fridge.customWatts
+          ? `${formatNumber(fridge.watts)} W`
+          : `Level ${fridge.level} ${formatNumber(fridge.watts)} W`;
+        return `Refrigerator ON (${modeText})`;
       }
-      if (fryer.watts > 0) {
-        fryer.lastActiveWatts = fryer.watts;
+      if (applianceId === "fryer") {
+        const fryer = state.appliances.fryer;
+        const preset = FRYER_FOOD_PRESETS[fryer.presetId];
+        const modeText =
+          !fryer.customWatts && preset && preset.id !== "off"
+            ? `${preset.shortLabel} ${formatNumber(fryer.watts)} W`
+            : `${formatNumber(fryer.watts)} W`;
+        return `Air Fryer ON (${modeText})`;
       }
-      const previousWatts = fryer.watts;
-      fryer.enabled = false;
-      fryer.presetId = "off";
-      fryer.watts = 0;
-
-      const updated = this.computeMetrics();
-      appendTelemetryLog(
-        updated,
-        `Eco-Relay (${sourceLabel}): Air Fryer switched OFF (-${formatNumber(previousWatts)} W)`,
-        "shed"
-      );
-      return true;
+      return applianceId;
     },
 
     /**
-     * Switches the Air Conditioner to 26°C Eco Mode (800 W).
+     * Switches any appliance OFF while preserving its previous active preset/setting.
      */
-    enableAcEcoMode(sourceLabel) {
+    shedApplianceOff(applianceId, sourceLabel, silentLog = false) {
+      if (applianceId === "fryer") {
+        const fryer = state.appliances.fryer;
+        if (!fryer.enabled && fryer.watts === 0) return false;
+        if (fryer.presetId && fryer.presetId !== "off" && fryer.presetId !== "custom") {
+          fryer.lastActivePresetId = fryer.presetId;
+        }
+        if (fryer.watts > 0) fryer.lastActiveWatts = fryer.watts;
+        const previousWatts = fryer.watts;
+        const wasEnabled = fryer.enabled;
+        fryer.enabled = false;
+        fryer.presetId = "off";
+        fryer.watts = 0;
+        fryer.customWatts = false;
+        markAppliancePowerState("fryer", wasEnabled, false);
+        if (!silentLog) {
+          const updated = this.computeMetrics();
+          appendTelemetryLog(
+            updated,
+            `Eco-Relay (${sourceLabel}): Air Fryer switched OFF (-${formatNumber(previousWatts)} W)`,
+            "shed"
+          );
+        }
+        return true;
+      }
+
+      if (applianceId === "ac") {
+        const ac = state.appliances.ac;
+        if (!ac.enabled && ac.watts === 0) return false;
+        ac.lastActiveTempC = ac.tempC;
+        if (ac.watts > 0) ac.lastActiveWatts = ac.watts;
+        const previousWatts = ac.watts;
+        const wasEnabled = ac.enabled;
+        ac.enabled = false;
+        ac.watts = 0;
+        ac.ecoMode = false;
+        ac.customWatts = false;
+        markAppliancePowerState("ac", wasEnabled, false);
+        if (!silentLog) {
+          const updated = this.computeMetrics();
+          appendTelemetryLog(
+            updated,
+            `Eco-Relay (${sourceLabel}): Air Conditioner switched OFF (-${formatNumber(previousWatts)} W)`,
+            "shed"
+          );
+        }
+        return true;
+      }
+
+      if (applianceId === "fridge") {
+        const fridge = state.appliances.fridge;
+        if (!fridge.enabled && fridge.watts === 0) return false;
+        fridge.lastActiveLevel = fridge.level;
+        if (fridge.watts > 0) fridge.lastActiveWatts = fridge.watts;
+        const previousWatts = fridge.watts;
+        const wasEnabled = fridge.enabled;
+        fridge.enabled = false;
+        fridge.watts = 0;
+        fridge.customWatts = false;
+        markAppliancePowerState("fridge", wasEnabled, false);
+        if (!silentLog) {
+          const updated = this.computeMetrics();
+          appendTelemetryLog(
+            updated,
+            `Eco-Relay (${sourceLabel}): Refrigerator switched OFF (-${formatNumber(previousWatts)} W)`,
+            "shed"
+          );
+        }
+        return true;
+      }
+
+      return false;
+    },
+
+    /**
+     * Switches the Air Fryer OFF while preserving its previous active food preset.
+     */
+    shedAirFryer(sourceLabel, silentLog = false) {
+      return this.shedApplianceOff("fryer", sourceLabel, silentLog);
+    },
+
+    /**
+     * Switches the Air Conditioner to 24°C Eco Mode (800 W).
+     */
+    enableAcEcoMode(sourceLabel, silentLog = false, onlyIfAboveEco = false) {
       const ac = state.appliances.ac;
       const ecoTemp = APPLIANCE_SPECS.ac.ecoTempC;
       const ecoWatts = AC_TEMP_PRESETS[ecoTemp].watts;
 
-      if (!ac.enabled || (ac.ecoMode && ac.tempC === ecoTemp && ac.watts <= ecoWatts)) {
+      if (!ac.enabled) return false;
+      if (onlyIfAboveEco && ac.watts <= ecoWatts) return false;
+      if (!onlyIfAboveEco && ac.ecoMode && ac.tempC === ecoTemp && ac.watts <= ecoWatts && !ac.customWatts) {
         return false;
       }
 
@@ -391,56 +510,176 @@
       ac.lastActiveTempC = ecoTemp;
       ac.watts = ecoWatts;
       ac.lastActiveWatts = ecoWatts;
+      ac.customWatts = false;
 
-      const delta = Math.max(0, previousWatts - ac.watts);
-      const updated = this.computeMetrics();
-      appendTelemetryLog(
-        updated,
-        `Eco-Relay (${sourceLabel}): AC set to 26°C Eco Mode (${ecoWatts} W` +
-          (delta > 0 ? `, -${formatNumber(delta)} W)` : ")"),
-        "shed"
-      );
+      if (!silentLog) {
+        const delta = Math.max(0, previousWatts - ac.watts);
+        const updated = this.computeMetrics();
+        appendTelemetryLog(
+          updated,
+          `Eco-Relay (${sourceLabel}): AC set to 24°C Eco Mode (${ecoWatts} W` +
+            (delta > 0 ? `, -${formatNumber(delta)} W)` : ")"),
+          "shed"
+        );
+      }
       return true;
     },
 
     /**
-     * Executes cascading Auto Load-Shedding (Air Fryer OFF -> AC 26°C Eco Mode).
+     * Steps the Refrigerator down to Level 1 Light Cool / Eco Mode (100 W).
+     */
+    enableFridgeEcoMode(sourceLabel, silentLog = false) {
+      const fridge = state.appliances.fridge;
+      const ecoLevel = APPLIANCE_SPECS.fridge.ecoLevel;
+      const ecoWatts = FRIDGE_LEVEL_PRESETS[ecoLevel].watts;
+
+      if (!fridge.enabled || fridge.watts <= ecoWatts) {
+        return false;
+      }
+
+      const previousWatts = fridge.watts;
+      fridge.level = ecoLevel;
+      fridge.lastActiveLevel = ecoLevel;
+      fridge.watts = ecoWatts;
+      fridge.lastActiveWatts = ecoWatts;
+      fridge.customWatts = false;
+
+      if (!silentLog) {
+        const delta = Math.max(0, previousWatts - fridge.watts);
+        const updated = this.computeMetrics();
+        appendTelemetryLog(
+          updated,
+          `Eco-Relay (${sourceLabel}): Refrigerator set to Level 1 (${ecoWatts} W` +
+            (delta > 0 ? `, -${formatNumber(delta)} W)` : ")"),
+          "shed"
+        );
+      }
+      return true;
+    },
+
+    /**
+     * Priority Auto-Eco Load-Shedding:
+     * Keeps the most recently opened appliance running at its chosen setting and
+     * reduces OTHER active appliances into Eco Mode first:
+     *   1. AC -> 24°C Eco Mode (800 W) if ON and > 800 W
+     *   2. Fridge -> Level 1 (100 W) if still > Limit
+     *   3. Only turns OFF the newly opened appliance as a last resort if still > Limit.
      */
     executeAutoLoadShedding(metrics, sustainedSec) {
       const peakWatts = metrics.totalWatts;
-      const actionsTaken = [];
+      const delayUsed = Math.max(
+        1,
+        sustainedSec || state.overloadTriggeredSec || state.config.overloadDelaySec
+      );
 
-      if (this.shedAirFryer("Auto-Relay")) {
-        actionsTaken.push("Air Fryer switched OFF");
-      }
-
-      let updated = this.computeMetrics();
-      if (
-        updated.isOverload &&
-        state.appliances.ac.enabled &&
-        (!state.appliances.ac.ecoMode || state.appliances.ac.tempC !== APPLIANCE_SPECS.ac.ecoTempC)
-      ) {
-        if (this.enableAcEcoMode("Auto-Relay")) {
-          actionsTaken.push("AC set to 26°C Eco Mode (800 W)");
+      let priorityId =
+        state.lastOpenedAppliance && state.appliances[state.lastOpenedAppliance]?.enabled
+          ? state.lastOpenedAppliance
+          : null;
+      if (!priorityId) {
+        for (let i = state.openOrder.length - 1; i >= 0; i--) {
+          const candidate = state.openOrder[i];
+          if (state.appliances[candidate]?.enabled) {
+            priorityId = candidate;
+            break;
+          }
         }
-        updated = this.computeMetrics();
       }
 
-      if (actionsTaken.length > 0) {
-        const actionSummary = actionsTaken.join(" + ");
+      const priorityLabel = priorityId ? this.describeApplianceForLog(priorityId) : null;
+      const ecoSteps = [];
+      let priorityEcoReduced = false;
+      let updated = this.computeMetrics();
+
+      // 1. Reduce OTHER active Eco-capable appliances first
+      if (priorityId !== "ac" && updated.isOverload) {
+        if (this.enableAcEcoMode("Auto-Eco", true, true)) {
+          ecoSteps.push("set AC to 24°C Eco (800 W)");
+          updated = this.computeMetrics();
+        }
+      }
+
+      if (priorityId !== "fridge" && updated.isOverload) {
+        if (this.enableFridgeEcoMode("Auto-Eco", true)) {
+          ecoSteps.push("set Refrigerator to Level 1 (100 W)");
+          updated = this.computeMetrics();
+        }
+      }
+
+      // If the priority appliance itself was AC or Fridge and total is still > Limit,
+      // step its own Eco mode before resorting to turning it OFF
+      if (priorityId === "ac" && updated.isOverload) {
+        if (this.enableAcEcoMode("Auto-Eco", true, true)) {
+          priorityEcoReduced = true;
+          ecoSteps.push("stepped AC to 24°C Eco (800 W)");
+          updated = this.computeMetrics();
+        }
+      } else if (priorityId === "fridge" && updated.isOverload) {
+        if (this.enableFridgeEcoMode("Auto-Eco", true)) {
+          priorityEcoReduced = true;
+          ecoSteps.push("stepped Refrigerator to Level 1 (100 W)");
+          updated = this.computeMetrics();
+        }
+      }
+
+      // 2. Last resort: switch OFF the newly opened appliance if load still exceeds Limit
+      const shutOffSteps = [];
+      let priorityShutOff = false;
+      if (updated.isOverload && priorityId && state.appliances[priorityId]?.enabled) {
+        const prevW = state.appliances[priorityId].watts;
+        if (this.shedApplianceOff(priorityId, "Auto-Eco", true)) {
+          priorityShutOff = true;
+          shutOffSteps.push(
+            `switched ${APPLIANCE_SPECS[priorityId].name} OFF (-${formatNumber(prevW)} W, last resort)`
+          );
+          updated = this.computeMetrics();
+        }
+      }
+
+      // Extra safety fallback if load still exceeds a very low threshold
+      if (updated.isOverload) {
+        ["fryer", "ac", "fridge"].forEach((fallbackId) => {
+          if (updated.isOverload && state.appliances[fallbackId]?.enabled) {
+            const prevW = state.appliances[fallbackId].watts;
+            if (this.shedApplianceOff(fallbackId, "Auto-Eco", true)) {
+              shutOffSteps.push(
+                `switched ${APPLIANCE_SPECS[fallbackId].name} OFF (-${formatNumber(prevW)} W)`
+              );
+              updated = this.computeMetrics();
+            }
+          }
+        });
+      }
+
+      const allSteps = [...ecoSteps, ...shutOffSteps];
+      if (allSteps.length > 0) {
+        let summary;
+        if (
+          priorityId &&
+          !priorityShutOff &&
+          !priorityEcoReduced &&
+          state.appliances[priorityId]?.enabled
+        ) {
+          summary = `Auto-Eco after ${delayUsed}s: Kept ${priorityLabel}, ${allSteps.join(", ")}`;
+        } else {
+          summary = `Auto-Eco after ${delayUsed}s: ${allSteps.join(", ")}`;
+        }
+
+        appendTelemetryLog(updated, summary, "shed");
+
         state.autoShedNotice = {
           peakWatts,
           resultingWatts: updated.totalWatts,
           threshold: updated.threshold,
-          actions: actionSummary,
+          actions: summary,
           resolved: !updated.isOverload,
         };
         state.alarmLatchedNotice = {
           threshold: updated.threshold,
-          delaySec: sustainedSec || state.overloadTriggeredSec || state.config.overloadDelaySec,
+          delaySec: delayUsed,
           peakWatts,
           resultingWatts: updated.totalWatts,
-          actions: actionSummary,
+          actions: summary,
         };
       }
 
@@ -468,7 +707,7 @@
 
       appendTelemetryLog(
         metrics,
-        `ALARM: Circuit overload exceeded ${formatNumber(metrics.threshold)} W for ${sustainedSec}s — OVERLOAD ALERT ON & Eco-Relay ACTIVE`,
+        `Overload timer (${sustainedSec}s) expired — OVERLOAD ALERT triggered (> ${formatNumber(metrics.threshold)} W)`,
         "alert"
       );
 
@@ -497,7 +736,7 @@
 
           appendTelemetryLog(
             metrics,
-            `Overload detected (${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W) — ${state.config.overloadDelaySec}s alarm countdown started`,
+            `Overload detected (${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W) — waiting ${state.config.overloadDelaySec}s before alarm & auto-eco`,
             "near"
           );
           OverloadTimer.start();
@@ -580,7 +819,8 @@
           : "NORMAL";
 
       const fryerPreset = FRYER_FOOD_PRESETS[fryer.presetId] || FRYER_FOOD_PRESETS.off;
-      const fridgePreset = FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[2];
+      const fridgePreset =
+        FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel];
 
       return {
         device_id: "esp32-smartiot-01",
@@ -609,6 +849,8 @@
         threshold_zone: metrics.healthZone.toUpperCase(),
         status: systemStatus,
         overload_alert: isAlarmActive,
+        alarm_muted: state.alarmMuted,
+        last_opened_appliance: state.lastOpenedAppliance,
         virtual_eco_relay: relayState,
         appliances_w: {
           air_conditioner: Math.round(metrics.acWatts),
@@ -616,9 +858,17 @@
           air_conditioner_eco_mode: ac.enabled && ac.ecoMode,
           refrigerator: Math.round(metrics.fridgeWatts),
           refrigerator_level: fridge.enabled ? fridge.level : null,
-          refrigerator_mode: fridge.enabled ? fridgePreset.label : "OFF",
+          refrigerator_mode: fridge.enabled
+            ? fridge.customWatts
+              ? `Custom (${Math.round(metrics.fridgeWatts)} W)`
+              : fridgePreset.label
+            : "OFF",
           air_fryer: Math.round(metrics.fryerWatts),
-          air_fryer_preset: fryer.enabled ? fryerPreset.label : FRYER_FOOD_PRESETS.off.label,
+          air_fryer_preset: fryer.enabled
+            ? fryer.customWatts
+              ? `Custom (${Math.round(metrics.fryerWatts)} W)`
+              : fryerPreset.label
+            : FRYER_FOOD_PRESETS.off.label,
         },
       };
     },
@@ -631,33 +881,49 @@
     stepSimulation() {
       const ac = state.appliances.ac;
       if (ac.enabled) {
-        const nominal = (AC_TEMP_PRESETS[ac.tempC] || AC_TEMP_PRESETS[24]).watts;
+        const nominal = ac.customWatts
+          ? ac.lastActiveWatts
+          : (AC_TEMP_PRESETS[ac.tempC] || AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC]).watts;
         const maxBound = ac.ecoMode ? APPLIANCE_SPECS.ac.ecoCapWatts : APPLIANCE_SPECS.ac.maxWatts;
         const minBound = Math.max(400, nominal - 80);
         const delta = Math.round((Math.random() - 0.5) * 90);
         ac.watts = clamp(nominal + delta, minBound, Math.min(maxBound, nominal + 80));
-        ac.lastActiveWatts = ac.watts;
+        if (!ac.customWatts) {
+          ac.lastActiveWatts = ac.watts;
+        }
       }
 
       const fridge = state.appliances.fridge;
       if (fridge.enabled) {
-        const nominal = (FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[2]).watts;
-        const delta = Math.round((Math.random() - 0.5) * 32);
-        fridge.watts = clamp(nominal + delta, Math.max(80, nominal - 25), Math.min(430, nominal + 25));
-        fridge.lastActiveWatts = fridge.watts;
+        const nominal = fridge.customWatts
+          ? fridge.lastActiveWatts
+          : (FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel]).watts;
+        const maxBound =
+          fridge.level === APPLIANCE_SPECS.fridge.ecoLevel && !fridge.customWatts
+            ? APPLIANCE_SPECS.fridge.ecoCapWatts
+            : APPLIANCE_SPECS.fridge.maxWatts;
+        const delta = Math.round((Math.random() - 0.5) * 28);
+        fridge.watts = clamp(nominal + delta, Math.max(60, nominal - 25), Math.min(maxBound, nominal + 25));
+        if (!fridge.customWatts) {
+          fridge.lastActiveWatts = fridge.watts;
+        }
       }
 
       const fryer = state.appliances.fryer;
       if (fryer.enabled) {
-        const nominal = (FRYER_FOOD_PRESETS[fryer.presetId] || FRYER_FOOD_PRESETS.fries).watts;
+        const nominal = fryer.customWatts
+          ? fryer.lastActiveWatts
+          : (FRYER_FOOD_PRESETS[fryer.presetId] || FRYER_FOOD_PRESETS.chicken).watts;
         if (nominal > 0) {
           const delta = Math.round((Math.random() - 0.5) * 120);
           fryer.watts = clamp(
             nominal + delta,
-            Math.max(500, nominal - 80),
+            Math.max(300, nominal - 80),
             Math.min(APPLIANCE_SPECS.fryer.maxWatts, nominal + 80)
           );
-          fryer.lastActiveWatts = fryer.watts;
+          if (!fryer.customWatts) {
+            fryer.lastActiveWatts = fryer.watts;
+          }
         }
       }
     },
@@ -875,7 +1141,7 @@
   };
 
   /* ========================================================================
-     6b. Overload Countdown / Alarm Banner, Web Audio Dual-Tone Beep & Tab Title
+     6b. Overload Countdown / Alarm Banner, Web Audio Single-Beep & Tab Title
      ======================================================================== */
   const AlarmAudio = {
     audioCtx: null,
@@ -916,12 +1182,12 @@
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
-      osc.type = "triangle";
+      osc.type = "sine";
       osc.frequency.setValueAtTime(freqHz, now);
 
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + 0.012);
-      gain.gain.setValueAtTime(0.18, now + Math.max(0.02, durationSec - 0.03));
+      gain.gain.exponentialRampToValueAtTime(0.2, now + 0.008);
+      gain.gain.setValueAtTime(0.2, now + Math.max(0.02, durationSec - 0.03));
       gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
       osc.connect(gain);
@@ -942,7 +1208,7 @@
     },
 
     /**
-     * Emits an 880 Hz / 660 Hz dual-tone electronic beep pulse via OscillatorNode.
+     * Emits a double crisp 920 Hz beep pulse ("beep-beep") via Web Audio API OscillatorNode.
      */
     playBeepPulse() {
       const ctx = this.audioCtx;
@@ -951,8 +1217,8 @@
       }
       this.hasPlayedCurrentCycle = true;
       try {
-        this.scheduleTone(ctx, 880, 0, 0.16);
-        this.scheduleTone(ctx, 660, 0.17, 0.18);
+        this.scheduleTone(ctx, 920, 0, 0.14);
+        this.scheduleTone(ctx, 920, 0.22, 0.14);
       } catch (_) {}
     },
 
@@ -980,7 +1246,7 @@
       this.playBeepPulse();
       this.intervalId = window.setInterval(() => {
         this.playBeepPulse();
-      }, 950);
+      }, 1400);
     },
 
     stop(forceClearVoices = false) {
@@ -1083,11 +1349,12 @@
 
   function syncMuteControlsUI() {
     const muted = state.alarmMuted;
+    const labelText = muted ? "Unmute Alarm" : "Mute Alarm";
 
     if (dom["btn-alarm-mute"]) {
       dom["btn-alarm-mute"].classList.toggle("is-muted", muted);
       dom["btn-alarm-mute"].setAttribute("aria-pressed", muted ? "true" : "false");
-      dom["alarm-mute-label"].textContent = muted ? "Unmute" : "Mute";
+      dom["alarm-mute-label"].textContent = labelText;
       dom["alarm-mute-icon-on"].classList.toggle("hidden", muted);
       dom["alarm-mute-icon-off"].classList.toggle("hidden", !muted);
     }
@@ -1095,7 +1362,17 @@
     if (dom["btn-relay-mute-alarm"]) {
       dom["btn-relay-mute-alarm"].classList.toggle("is-muted", muted);
       dom["btn-relay-mute-alarm"].setAttribute("aria-pressed", muted ? "true" : "false");
-      dom["relay-mute-label"].textContent = muted ? "Unmute Alarm" : "Mute Alarm";
+      dom["relay-mute-label"].textContent = labelText;
+      dom["relay-mute-icon-on"].classList.toggle("hidden", muted);
+      dom["relay-mute-icon-off"].classList.toggle("hidden", !muted);
+    }
+
+    if (dom["btn-header-mute-alarm"]) {
+      dom["btn-header-mute-alarm"].classList.toggle("is-muted", muted);
+      dom["btn-header-mute-alarm"].setAttribute("aria-pressed", muted ? "true" : "false");
+      dom["header-mute-label"].textContent = labelText;
+      dom["header-mute-icon-on"].classList.toggle("hidden", muted);
+      dom["header-mute-icon-off"].classList.toggle("hidden", !muted);
     }
   }
 
@@ -1109,35 +1386,37 @@
     const banner = dom["overload-alarm-banner"];
 
     if (banner) {
-      banner.classList.remove("is-warning", "is-alarm");
+      banner.classList.remove("is-warning", "is-alarm", "is-protected");
 
       if (isCountdown) {
         banner.classList.add("is-warning");
         dom["alarm-banner-text"].textContent =
           `OVERLOAD DETECTED (${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W) ` +
-          `— Alarm & Eco-Relay triggering in ${state.overloadRemainingSec}s...`;
+          `— waiting ${state.overloadRemainingSec}s before alarm & auto-eco...`;
         dom["alarm-banner-subtext"].textContent =
-          `Reduce load to <= ${formatNumber(metrics.threshold)} W before the countdown hits 0s to cancel.`;
+          `Reduce load to <= ${formatNumber(metrics.threshold)} W before the countdown reaches 0s to cancel.`;
         dom["alarm-banner-subtext"].classList.remove("hidden");
       } else if (isActiveAlarm || hasLatchedAutoShedAlarm) {
-        banner.classList.add("is-alarm");
         const delaySec = isActiveAlarm
           ? state.overloadTriggeredSec || state.config.overloadDelaySec
           : state.alarmLatchedNotice.delaySec;
         const limitW = isActiveAlarm ? metrics.threshold : state.alarmLatchedNotice.threshold;
 
-        dom["alarm-banner-text"].textContent =
-          `ALARM: Circuit overload exceeded ${formatNumber(limitW)} W for ${delaySec} seconds! ` +
-          `Shedding non-essential load.`;
-
         if (hasLatchedAutoShedAlarm && !metrics.isOverload) {
+          banner.classList.add("is-protected");
+          dom["alarm-banner-text"].textContent =
+            `AUTO-ECO PROTECTED: Overload exceeded ${formatNumber(limitW)} W for ${delaySec}s — Eco-Relay stabilized load!`;
           dom["alarm-banner-subtext"].textContent =
-            `Auto-Relay executed: ${state.alarmLatchedNotice.actions} ` +
-            `(Load stabilized at ${formatNumber(state.alarmLatchedNotice.resultingWatts)} W).`;
+            `${state.alarmLatchedNotice.actions} (Total: ${formatNumber(state.alarmLatchedNotice.resultingWatts)} W <= ${formatNumber(limitW)} W).`;
         } else {
+          banner.classList.add("is-alarm");
           const excessWatts = Math.max(0, Math.round(metrics.totalWatts - metrics.threshold));
+          dom["alarm-banner-text"].textContent =
+            `OVERLOAD ALERT: Circuit overload (${formatNumber(metrics.totalWatts)} W) exceeded ${formatNumber(limitW)} W for ${delaySec}s!` +
+            (state.alarmMuted ? " [MUTED]" : "");
           dom["alarm-banner-subtext"].textContent =
-            `Live draw: ${formatNumber(metrics.totalWatts)} W (+${formatNumber(excessWatts)} W above threshold).`;
+            `Live draw: ${formatNumber(metrics.totalWatts)} W (+${formatNumber(excessWatts)} W above threshold). ` +
+            (state.alarmMuted ? "Audio muted — visual OVERLOAD ALERT remains active." : "Audio alarm active (1.2s pulse).");
         }
         dom["alarm-banner-subtext"].classList.remove("hidden");
       } else {
@@ -1154,11 +1433,12 @@
         !state.appliances.ac.enabled ||
         (state.appliances.ac.ecoMode &&
           state.appliances.ac.tempC === APPLIANCE_SPECS.ac.ecoTempC &&
-          metrics.acWatts <= APPLIANCE_SPECS.ac.ecoCapWatts);
+          metrics.acWatts <= APPLIANCE_SPECS.ac.ecoCapWatts &&
+          !state.appliances.ac.customWatts);
       dom["btn-alarm-shed-ac-eco"].disabled = acAlreadyEco;
       dom["btn-alarm-shed-ac-eco"].title = acAlreadyEco
-        ? "AC is OFF or already at 26°C Eco Mode"
-        : "Switch Air Conditioner to 26°C Eco Mode (800 W)";
+        ? "AC is OFF or already at 24°C Eco Mode"
+        : "Switch Air Conditioner to 24°C Eco Mode (800 W)";
 
       banner.classList.toggle("is-visible", showBanner);
       banner.setAttribute("aria-hidden", showBanner ? "false" : "true");
@@ -1196,6 +1476,10 @@
       "btn-alarm-dismiss",
       "sim-mode-pill",
       "sim-mode-pill-text",
+      "btn-header-mute-alarm",
+      "header-mute-icon-on",
+      "header-mute-icon-off",
+      "header-mute-label",
       "btn-preset-overload",
       "btn-reset-defaults",
       "validation-banner",
@@ -1241,6 +1525,8 @@
       "btn-shed-fryer",
       "btn-shed-ac-eco",
       "btn-relay-mute-alarm",
+      "relay-mute-icon-on",
+      "relay-mute-icon-off",
       "relay-mute-label",
       "btn-test-beep",
       "btn-dismiss-shed-notice",
@@ -1248,15 +1534,19 @@
       "telemetry-log-body",
       "btn-clear-log",
       "temp-ac",
-      "ac-temp-badge",
-      "btn-ac-temp-down",
-      "btn-ac-temp-up",
-      "slider-ac-temp",
       "toggle-ac-eco",
       "badge-ac-eco",
+      "select-ac-temp",
+      "slider-ac-watts",
+      "input-ac-watts",
       "level-fridge",
-      "slider-fridge-level",
+      "select-fridge-level",
+      "slider-fridge-watts",
+      "input-fridge-watts",
       "mode-fryer",
+      "select-fryer-preset",
+      "slider-fryer-watts",
+      "input-fryer-watts",
       "power-chart",
       "chart-legend-near",
       "chart-legend-threshold",
@@ -1287,6 +1577,7 @@
         shareBadge: document.getElementById(`share-badge-${id}`),
         sharePctText: document.getElementById(`share-pct-text-${id}`),
         bar: document.getElementById(`bar-${id}`),
+        priorityBadge: document.getElementById(`priority-badge-${id}`),
       };
     });
 
@@ -1351,7 +1642,22 @@
     });
   }
 
-  function renderApplianceCards(metrics) {
+  function updateCustomSelectOption(selectEl, activeWatts, isCustom) {
+    if (!selectEl) return;
+    const customOpt = selectEl.querySelector('option[value="custom"]');
+    if (!customOpt) return;
+    if (isCustom) {
+      customOpt.hidden = false;
+      customOpt.disabled = false;
+      customOpt.textContent = `Custom (${formatNumber(activeWatts)} W)`;
+    } else {
+      customOpt.hidden = true;
+      customOpt.disabled = true;
+      customOpt.textContent = "Custom Wattage";
+    }
+  }
+
+  function renderApplianceCards(metrics, skipInputOverwriteForId) {
     Object.keys(APPLIANCE_SPECS).forEach((id) => {
       const app = state.appliances[id];
       const els = dom.appliances[id];
@@ -1389,48 +1695,111 @@
       els.shareBadge.textContent = `${sharePct.toFixed(1)}% of total`;
       els.sharePctText.textContent = `${sharePct.toFixed(1)}%`;
       els.bar.style.width = `${clamp(sharePct, 0, 100).toFixed(1)}%`;
+
+      if (els.priorityBadge) {
+        const isLastOpened = app.enabled && state.lastOpenedAppliance === id;
+        els.priorityBadge.classList.toggle("hidden", !isLastOpened);
+      }
     });
 
-    // AC temperature control sync
+    // AC temperature selector, slider & watt input sync
     const ac = state.appliances.ac;
-    const acTempDisplay = ac.enabled ? `${ac.tempC}°C` : "OFF";
+    const acActiveWatts = ac.enabled ? Math.round(ac.watts) : 0;
+    const acTempDisplay = !ac.enabled
+      ? "OFF"
+      : ac.customWatts
+        ? `~${ac.tempC}°C`
+        : ac.ecoMode
+          ? "24°C Eco"
+          : `${ac.tempC}°C`;
     dom["temp-ac"].textContent = acTempDisplay;
-    dom["ac-temp-badge"].textContent = ac.enabled ? `${ac.tempC}°C` : "OFF";
-    dom["slider-ac-temp"].value = String(ac.tempC);
-    dom["btn-ac-temp-down"].disabled = ac.enabled && ac.tempC <= APPLIANCE_SPECS.ac.minTempC;
-    dom["btn-ac-temp-up"].disabled = ac.enabled && ac.tempC >= APPLIANCE_SPECS.ac.maxTempC;
-    dom["toggle-ac-eco"].checked = ac.enabled && ac.ecoMode;
+    dom["toggle-ac-eco"].checked = ac.enabled && ac.ecoMode && acActiveWatts <= APPLIANCE_SPECS.ac.ecoCapWatts;
     dom["badge-ac-eco"].textContent =
-      ac.enabled && ac.ecoMode ? "Eco 26°C (800 W)" : "Eco 26°C";
+      ac.enabled && ac.ecoMode && acActiveWatts <= APPLIANCE_SPECS.ac.ecoCapWatts
+        ? "Eco 24°C (800 W)"
+        : "Eco 24°C";
+
+    updateCustomSelectOption(dom["select-ac-temp"], acActiveWatts, ac.enabled && ac.customWatts);
+    dom["select-ac-temp"].value = !ac.enabled
+      ? "off"
+      : ac.customWatts
+        ? "custom"
+        : String(ac.tempC);
+    dom["slider-ac-watts"].value = String(acActiveWatts);
+    if (skipInputOverwriteForId !== "input-ac-watts") {
+      dom["input-ac-watts"].value = String(acActiveWatts);
+    }
 
     dom.acPresetButtons.forEach((btn) => {
       const btnTemp = Number(btn.dataset.acTemp);
-      const active = ac.enabled && ac.tempC === btnTemp;
+      const active = ac.enabled && !ac.customWatts && ac.tempC === btnTemp;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
 
-    // Refrigerator cooling level sync
+    // Refrigerator cooling level selector, slider & watt input sync
     const fridge = state.appliances.fridge;
-    const fridgePreset = FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[2];
-    dom["level-fridge"].textContent = fridge.enabled ? fridgePreset.label : "OFF (Standby)";
-    dom["slider-fridge-level"].value = String(fridge.level);
+    const fridgeActiveWatts = fridge.enabled ? Math.round(fridge.watts) : 0;
+    const fridgePreset =
+      FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel];
+    dom["level-fridge"].textContent = !fridge.enabled
+      ? "OFF (Standby)"
+      : fridge.customWatts
+        ? `Custom (${formatNumber(fridgeActiveWatts)} W) · ~Level ${fridge.level}`
+        : fridgePreset.label;
+
+    updateCustomSelectOption(
+      dom["select-fridge-level"],
+      fridgeActiveWatts,
+      fridge.enabled && fridge.customWatts
+    );
+    dom["select-fridge-level"].value = !fridge.enabled
+      ? "off"
+      : fridge.customWatts
+        ? "custom"
+        : String(fridge.level);
+    dom["slider-fridge-watts"].value = String(fridgeActiveWatts);
+    if (skipInputOverwriteForId !== "input-fridge-watts") {
+      dom["input-fridge-watts"].value = String(fridgeActiveWatts);
+    }
 
     dom.fridgeLevelButtons.forEach((btn) => {
       const btnLevel = Number(btn.dataset.fridgeLevel);
-      const active = fridge.enabled && fridge.level === btnLevel;
+      const active = fridge.enabled && !fridge.customWatts && fridge.level === btnLevel;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
 
-    // Air Fryer food preset sync
+    // Air Fryer food preset selector, slider & watt input sync
     const fryer = state.appliances.fryer;
+    const fryerActiveWatts = fryer.enabled ? Math.round(fryer.watts) : 0;
     const activePresetId = fryer.enabled ? fryer.presetId : "off";
     const fryerPreset = FRYER_FOOD_PRESETS[activePresetId] || FRYER_FOOD_PRESETS.off;
-    dom["mode-fryer"].textContent = fryerPreset.label;
+    dom["mode-fryer"].textContent = !fryer.enabled
+      ? FRYER_FOOD_PRESETS.off.label
+      : fryer.customWatts
+        ? `Custom (${formatNumber(fryerActiveWatts)} W)`
+        : fryerPreset.label;
+
+    updateCustomSelectOption(
+      dom["select-fryer-preset"],
+      fryerActiveWatts,
+      fryer.enabled && fryer.customWatts
+    );
+    dom["select-fryer-preset"].value = !fryer.enabled
+      ? "off"
+      : fryer.customWatts
+        ? "custom"
+        : activePresetId;
+    dom["slider-fryer-watts"].value = String(fryerActiveWatts);
+    if (skipInputOverwriteForId !== "input-fryer-watts") {
+      dom["input-fryer-watts"].value = String(fryerActiveWatts);
+    }
 
     dom.fryerPresetButtons.forEach((btn) => {
-      const active = btn.dataset.fryerPreset === activePresetId;
+      const active =
+        (!fryer.enabled && btn.dataset.fryerPreset === "off") ||
+        (fryer.enabled && !fryer.customWatts && btn.dataset.fryerPreset === activePresetId);
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
@@ -1471,7 +1840,7 @@
 
     dom["kpi-status-pill"].className = zoneBadge.className;
     dom["kpi-status-pill"].textContent = isCountdown
-      ? `Countdown (${state.overloadRemainingSec}s)`
+      ? `Waiting (${state.overloadRemainingSec}s)`
       : isAlarmActive
         ? "Overload"
         : metrics.healthZone === "near"
@@ -1484,9 +1853,10 @@
         ? "OVERLOAD WARNING"
         : "NORMAL";
     dom["kpi-status-detail"].textContent = isAlarmActive
-      ? `${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W threshold`
+      ? `${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W threshold` +
+        (state.alarmMuted ? " (Muted)" : "")
       : isCountdown
-        ? `${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W · Alarm in ${state.overloadRemainingSec}s`
+        ? `Overload detected — waiting ${state.overloadRemainingSec}s before alarm & auto-eco...`
         : metrics.isNearThreshold
           ? `At ${metrics.loadRatio.toFixed(1)}% of limit (>= 85% warning)`
           : `${formatNumber(metrics.totalWatts)} W <= ${formatNumber(metrics.threshold)} W threshold`;
@@ -1496,12 +1866,13 @@
       dom["kpi-alert-card"].classList.add("alert-on");
       dom["kpi-alert-state"].textContent = "ON";
       dom["kpi-alert-detail"].textContent =
-        `Exceeded ${formatNumber(metrics.threshold)} W for ${state.overloadTriggeredSec}s (+${formatNumber(metrics.totalWatts - metrics.threshold)} W)`;
+        `Exceeded ${formatNumber(metrics.threshold)} W for ${state.overloadTriggeredSec}s (+${formatNumber(metrics.totalWatts - metrics.threshold)} W)` +
+        (state.alarmMuted ? " · Sound Muted" : " · Alarm Active");
     } else if (isCountdown) {
       dom["kpi-alert-card"].classList.add("alert-pending");
       dom["kpi-alert-state"].textContent = "OFF";
       dom["kpi-alert-detail"].textContent =
-        `Countdown: ${state.overloadRemainingSec}s until OVERLOAD ALERT = ON`;
+        `Waiting ${state.overloadRemainingSec}s before OVERLOAD ALERT = ON`;
     } else {
       dom["kpi-alert-card"].classList.add("alert-off");
       dom["kpi-alert-state"].textContent = "OFF";
@@ -1519,32 +1890,35 @@
       relayCard.classList.add("relay-active");
       relayPanel.classList.add("state-overload");
       dom["kpi-relay-state"].textContent = "ACTIVE";
-      dom["kpi-relay-detail"].textContent = "Load-shedding action triggered";
+      dom["kpi-relay-detail"].textContent = "Overload alert active";
       dom["relay-badge"].className = "status-pill pill-overload";
-      dom["relay-badge"].textContent = "ECO-RELAY: LOAD SHEDDING ACTIVE";
+      dom["relay-badge"].textContent = "ECO-RELAY: OVERLOAD ALERT ACTIVE";
       dom["relay-message"].textContent =
-        `ALARM: Circuit overload exceeded ${formatNumber(metrics.threshold)} W for ` +
-        `${state.overloadTriggeredSec} seconds! Shedding non-essential load.`;
+        `OVERLOAD ALERT: Total load (${formatNumber(metrics.totalWatts)} W) exceeded ${formatNumber(metrics.threshold)} W for ` +
+        `${state.overloadTriggeredSec}s! ` +
+        (state.alarmMuted
+          ? "Sound muted — visual alert remains active."
+          : "Audio alarm active (1.2s pulse).");
     } else if (isCountdown) {
       relayCard.classList.add("relay-standby");
       relayPanel.classList.add("state-countdown");
       dom["kpi-relay-state"].textContent = "STANDBY";
-      dom["kpi-relay-detail"].textContent = `Eco-Relay armed — triggering in ${state.overloadRemainingSec}s`;
+      dom["kpi-relay-detail"].textContent = `Eco-Relay armed — waiting ${state.overloadRemainingSec}s`;
       dom["relay-badge"].className = "status-pill pill-countdown";
       dom["relay-badge"].textContent = `ECO-RELAY: ARMED (${state.overloadRemainingSec}s)`;
       dom["relay-message"].textContent =
-        `OVERLOAD DETECTED (${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W) ` +
-        `— Alarm & Eco-Relay triggering in ${state.overloadRemainingSec}s...`;
+        `Overload detected (${formatNumber(metrics.totalWatts)} W > ${formatNumber(metrics.threshold)} W) ` +
+        `— waiting ${state.overloadRemainingSec}s before alarm & auto-eco...`;
     } else if (state.autoShedNotice) {
       relayCard.classList.add("relay-active");
       relayPanel.classList.add("state-autoshed");
       dom["kpi-relay-state"].textContent = "AUTO-SHED";
       dom["kpi-relay-detail"].textContent = "Load stabilized below threshold";
       dom["relay-badge"].className = "status-pill pill-autoshed";
-      dom["relay-badge"].textContent = "ECO-RELAY: AUTO-SHED EXECUTED";
+      dom["relay-badge"].textContent = "ECO-RELAY: AUTO-ECO EXECUTED";
       dom["relay-message"].textContent =
-        `Automatic load-shedding activated at ${formatNumber(state.autoShedNotice.peakWatts)} W: ` +
-        `${state.autoShedNotice.actions}. Load dropped to ${formatNumber(state.autoShedNotice.resultingWatts)} W (NORMAL).`;
+        `${state.autoShedNotice.actions}. Load stabilized at ${formatNumber(state.autoShedNotice.resultingWatts)} W ` +
+        `(<= ${formatNumber(state.autoShedNotice.threshold)} W limit).`;
     } else {
       relayCard.classList.add("relay-standby");
       relayPanel.classList.add(metrics.isNearThreshold ? "state-near" : "state-standby");
@@ -1569,7 +1943,8 @@
       !state.appliances.ac.enabled ||
       (state.appliances.ac.ecoMode &&
         state.appliances.ac.tempC === APPLIANCE_SPECS.ac.ecoTempC &&
-        metrics.acWatts <= APPLIANCE_SPECS.ac.ecoCapWatts);
+        metrics.acWatts <= APPLIANCE_SPECS.ac.ecoCapWatts &&
+        !state.appliances.ac.customWatts);
 
     // 3b. Estimated Energy Cost Card (AED/kWh, AED/hr, Monthly AED, Session kWh & AED)
     dom["kpi-cost-rate-badge"].textContent = `${metrics.tariffRate.toFixed(2)} AED/kWh`;
@@ -1582,7 +1957,7 @@
     dom["kpi-session-cost"].textContent = `${state.sessionCostAed.toFixed(4)} AED`;
 
     // 4. Physical Appliance Cards
-    renderApplianceCards(metrics);
+    renderApplianceCards(metrics, skipInputOverwriteForId);
 
     // 5. CLO7 Configuration Controls Sync
     dom.simModeRadios.forEach((r) => {
@@ -1663,12 +2038,35 @@
   /* ========================================================================
      8. Physical Appliance Control Helpers & Event Handlers
      ======================================================================== */
+  function findNearestPreset(presetsObj, watts, excludeKey) {
+    const allEntries = Object.values(presetsObj);
+    const entries =
+      excludeKey !== undefined ? allEntries.filter((p) => p.id !== excludeKey) : allEntries;
+    let exactMatch = null;
+    let nearest = entries[0] || null;
+    let bestDiff = Infinity;
+
+    entries.forEach((p) => {
+      if (p.watts === watts) {
+        exactMatch = p;
+      }
+      const diff = Math.abs(p.watts - watts);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        nearest = p;
+      }
+    });
+
+    return { exactMatch, nearest };
+  }
+
   function setAcTemperature(tempC) {
     const clampedTemp = Math.round(
       clamp(tempC, APPLIANCE_SPECS.ac.minTempC, APPLIANCE_SPECS.ac.maxTempC)
     );
     const preset = AC_TEMP_PRESETS[clampedTemp] || AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC];
     const ac = state.appliances.ac;
+    const wasEnabled = ac.enabled;
 
     if (!preset.eco && ac.tempC !== preset.tempC) {
       ac.preEcoTempC = preset.tempC;
@@ -1679,9 +2077,51 @@
     ac.watts = preset.watts;
     ac.lastActiveWatts = preset.watts;
     ac.ecoMode = preset.eco;
+    ac.customWatts = false;
 
+    markAppliancePowerState("ac", wasEnabled, true);
     state.autoShedNotice = null;
+    state.alarmLatchedNotice = null;
     updateAll(true);
+  }
+
+  function setAcWatts(rawWatts, skipInputOverwrite, pushChartPoint = true) {
+    const watts = Math.round(
+      clamp(rawWatts, APPLIANCE_SPECS.ac.minWatts, APPLIANCE_SPECS.ac.maxWatts)
+    );
+    const ac = state.appliances.ac;
+    const wasEnabled = ac.enabled;
+
+    if (watts === 0) {
+      ac.lastActiveTempC = ac.tempC;
+      if (ac.watts > 0) ac.lastActiveWatts = ac.watts;
+      ac.enabled = false;
+      ac.watts = 0;
+      ac.ecoMode = false;
+      ac.customWatts = false;
+      markAppliancePowerState("ac", wasEnabled, false);
+    } else {
+      const { exactMatch, nearest } = findNearestPreset(AC_TEMP_PRESETS, watts);
+      if (exactMatch) {
+        if (!exactMatch.eco) ac.preEcoTempC = exactMatch.tempC;
+        ac.tempC = exactMatch.tempC;
+        ac.lastActiveTempC = exactMatch.tempC;
+        ac.ecoMode = exactMatch.eco;
+        ac.customWatts = false;
+      } else {
+        ac.tempC = nearest.tempC;
+        ac.ecoMode = watts <= APPLIANCE_SPECS.ac.ecoCapWatts;
+        ac.customWatts = true;
+      }
+      ac.enabled = true;
+      ac.watts = watts;
+      ac.lastActiveWatts = watts;
+      markAppliancePowerState("ac", wasEnabled, true);
+      state.autoShedNotice = null;
+      state.alarmLatchedNotice = null;
+    }
+
+    updateAll(pushChartPoint, skipInputOverwrite ? "input-ac-watts" : null);
   }
 
   function setFridgeLevel(level) {
@@ -1691,23 +2131,63 @@
     const preset =
       FRIDGE_LEVEL_PRESETS[clampedLevel] || FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel];
     const fridge = state.appliances.fridge;
+    const wasEnabled = fridge.enabled;
 
     fridge.enabled = true;
     fridge.level = preset.level;
     fridge.lastActiveLevel = preset.level;
     fridge.watts = preset.watts;
     fridge.lastActiveWatts = preset.watts;
+    fridge.customWatts = false;
 
+    markAppliancePowerState("fridge", wasEnabled, true);
     state.autoShedNotice = null;
+    state.alarmLatchedNotice = null;
     updateAll(true);
+  }
+
+  function setFridgeWatts(rawWatts, skipInputOverwrite, pushChartPoint = true) {
+    const watts = Math.round(
+      clamp(rawWatts, APPLIANCE_SPECS.fridge.minWatts, APPLIANCE_SPECS.fridge.maxWatts)
+    );
+    const fridge = state.appliances.fridge;
+    const wasEnabled = fridge.enabled;
+
+    if (watts === 0) {
+      fridge.lastActiveLevel = fridge.level;
+      if (fridge.watts > 0) fridge.lastActiveWatts = fridge.watts;
+      fridge.enabled = false;
+      fridge.watts = 0;
+      fridge.customWatts = false;
+      markAppliancePowerState("fridge", wasEnabled, false);
+    } else {
+      const { exactMatch, nearest } = findNearestPreset(FRIDGE_LEVEL_PRESETS, watts);
+      if (exactMatch) {
+        fridge.level = exactMatch.level;
+        fridge.lastActiveLevel = exactMatch.level;
+        fridge.customWatts = false;
+      } else {
+        fridge.level = nearest.level;
+        fridge.customWatts = true;
+      }
+      fridge.enabled = true;
+      fridge.watts = watts;
+      fridge.lastActiveWatts = watts;
+      markAppliancePowerState("fridge", wasEnabled, true);
+      state.autoShedNotice = null;
+      state.alarmLatchedNotice = null;
+    }
+
+    updateAll(pushChartPoint, skipInputOverwrite ? "input-fridge-watts" : null);
   }
 
   function setAirFryerPreset(presetId) {
     const preset = FRYER_FOOD_PRESETS[presetId] || FRYER_FOOD_PRESETS.off;
     const fryer = state.appliances.fryer;
+    const wasEnabled = fryer.enabled;
 
     if (preset.id === "off") {
-      if (fryer.presetId && fryer.presetId !== "off") {
+      if (fryer.presetId && fryer.presetId !== "off" && fryer.presetId !== "custom") {
         fryer.lastActivePresetId = fryer.presetId;
       }
       if (fryer.watts > 0) {
@@ -1716,16 +2196,59 @@
       fryer.enabled = false;
       fryer.presetId = "off";
       fryer.watts = 0;
+      fryer.customWatts = false;
+      markAppliancePowerState("fryer", wasEnabled, false);
     } else {
       fryer.enabled = true;
       fryer.presetId = preset.id;
       fryer.lastActivePresetId = preset.id;
       fryer.watts = preset.watts;
       fryer.lastActiveWatts = preset.watts;
+      fryer.customWatts = false;
+      markAppliancePowerState("fryer", wasEnabled, true);
       state.autoShedNotice = null;
+      state.alarmLatchedNotice = null;
     }
 
     updateAll(true);
+  }
+
+  function setAirFryerWatts(rawWatts, skipInputOverwrite, pushChartPoint = true) {
+    const watts = Math.round(
+      clamp(rawWatts, APPLIANCE_SPECS.fryer.minWatts, APPLIANCE_SPECS.fryer.maxWatts)
+    );
+    const fryer = state.appliances.fryer;
+    const wasEnabled = fryer.enabled;
+
+    if (watts === 0) {
+      if (fryer.presetId && fryer.presetId !== "off" && fryer.presetId !== "custom") {
+        fryer.lastActivePresetId = fryer.presetId;
+      }
+      if (fryer.watts > 0) fryer.lastActiveWatts = fryer.watts;
+      fryer.enabled = false;
+      fryer.presetId = "off";
+      fryer.watts = 0;
+      fryer.customWatts = false;
+      markAppliancePowerState("fryer", wasEnabled, false);
+    } else {
+      const { exactMatch } = findNearestPreset(FRYER_FOOD_PRESETS, watts, "off");
+      if (exactMatch) {
+        fryer.presetId = exactMatch.id;
+        fryer.lastActivePresetId = exactMatch.id;
+        fryer.customWatts = false;
+      } else {
+        fryer.presetId = "custom";
+        fryer.customWatts = true;
+      }
+      fryer.enabled = true;
+      fryer.watts = watts;
+      fryer.lastActiveWatts = watts;
+      markAppliancePowerState("fryer", wasEnabled, true);
+      state.autoShedNotice = null;
+      state.alarmLatchedNotice = null;
+    }
+
+    updateAll(pushChartPoint, skipInputOverwrite ? "input-fryer-watts" : null);
   }
 
   function setOverloadDelaySec(delaySec, skipInputOverwrite) {
@@ -1740,13 +2263,25 @@
       SensorSimulator.startAutoLoop();
     } else {
       SensorSimulator.stopAutoLoop();
-      // Snap back to exact nominal preset wattages when returning to Manual mode
+      // Snap back to exact nominal preset (or custom base) wattages when returning to Manual mode
       const ac = state.appliances.ac;
       const fridge = state.appliances.fridge;
       const fryer = state.appliances.fryer;
-      if (ac.enabled) ac.watts = (AC_TEMP_PRESETS[ac.tempC] || AC_TEMP_PRESETS[24]).watts;
-      if (fridge.enabled) fridge.watts = (FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[2]).watts;
-      if (fryer.enabled) fryer.watts = (FRYER_FOOD_PRESETS[fryer.presetId] || FRYER_FOOD_PRESETS.fries).watts;
+      if (ac.enabled) {
+        ac.watts = ac.customWatts
+          ? ac.lastActiveWatts
+          : (AC_TEMP_PRESETS[ac.tempC] || AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC]).watts;
+      }
+      if (fridge.enabled) {
+        fridge.watts = fridge.customWatts
+          ? fridge.lastActiveWatts
+          : (FRIDGE_LEVEL_PRESETS[fridge.level] || FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel]).watts;
+      }
+      if (fryer.enabled) {
+        fryer.watts = fryer.customWatts
+          ? fryer.lastActiveWatts
+          : (FRYER_FOOD_PRESETS[fryer.presetId] || FRYER_FOOD_PRESETS.chicken).watts;
+      }
     }
     updateAll(false);
   }
@@ -1764,6 +2299,7 @@
       watts: AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC].watts,
       lastActiveWatts: AC_TEMP_PRESETS[APPLIANCE_SPECS.ac.defaultTempC].watts,
       ecoMode: false,
+      customWatts: false,
       preEcoTempC: APPLIANCE_SPECS.ac.defaultTempC,
     };
     state.appliances.fridge = {
@@ -1772,6 +2308,7 @@
       lastActiveLevel: APPLIANCE_SPECS.fridge.defaultLevel,
       watts: FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel].watts,
       lastActiveWatts: FRIDGE_LEVEL_PRESETS[APPLIANCE_SPECS.fridge.defaultLevel].watts,
+      customWatts: false,
     };
     state.appliances.fryer = {
       enabled: false,
@@ -1779,7 +2316,10 @@
       lastActivePresetId: APPLIANCE_SPECS.fryer.defaultOnPresetId,
       watts: 0,
       lastActiveWatts: FRYER_FOOD_PRESETS[APPLIANCE_SPECS.fryer.defaultOnPresetId].watts,
+      customWatts: false,
     };
+    state.openOrder = ["ac", "fridge"];
+    state.lastOpenedAppliance = "fridge";
     state.config = { ...DEFAULT_CONFIG };
     state.tariffSelection = "0.29";
     state.sessionKwh = 0;
@@ -1798,7 +2338,7 @@
     const baseline = TelemetryEngine.computeMetrics();
     appendTelemetryLog(
       baseline,
-      "Reset to Defaults (AC 24°C, Fridge Level 2, Fryer OFF, 10s delay, 0.29 AED/kWh)",
+      "Reset to Defaults (AC 22°C, Fridge Level 3, Fryer OFF, 5s delay, 0.29 AED/kWh)",
       "normal"
     );
     updateAll(true);
@@ -1815,8 +2355,30 @@
     const toggleMute = () => {
       AlarmAudio.unlock();
       state.alarmMuted = !state.alarmMuted;
+      if (state.alarmMuted) {
+        AlarmAudio.stop(true);
+      }
+
       const metrics = TelemetryEngine.computeMetrics();
-      syncOverloadAlarm(metrics);
+      const isOverloadActive = state.overloadPhase === "alarm" || metrics.isOverload;
+      const isCountdown = state.overloadPhase === "countdown" && metrics.isOverload;
+
+      const logAction = state.alarmMuted
+        ? isCountdown
+          ? "Alarm Muted by User (Overload Countdown Active)"
+          : isOverloadActive
+            ? "Alarm Muted by User (Overload Active)"
+            : "Alarm Muted by User (Standby)"
+        : isOverloadActive
+          ? "Alarm Unmuted by User (Overload Active)"
+          : "Alarm Unmuted by User";
+
+      appendTelemetryLog(
+        metrics,
+        logAction,
+        isOverloadActive ? "alert" : isCountdown ? "near" : "normal"
+      );
+      renderDashboard(metrics);
     };
 
     // Top Overload Banner Actions
@@ -1838,6 +2400,7 @@
 
     dom["btn-alarm-mute"].addEventListener("click", toggleMute);
     dom["btn-relay-mute-alarm"].addEventListener("click", toggleMute);
+    dom["btn-header-mute-alarm"].addEventListener("click", toggleMute);
 
     dom["btn-test-beep"].addEventListener("click", () => {
       AlarmAudio.playSingleAlertBeep();
@@ -1853,40 +2416,79 @@
 
     dom["btn-dismiss-validation"].addEventListener("click", hideValidationNotice);
 
-    // 1. Air Conditioner Controls (Power Switch, - / +, Slider, Quick Presets, Eco Chip)
+    // Helper for throttling chart points during rapid range slider drags
+    let lastSliderChartPushMs = 0;
+    const shouldPushSliderChartPoint = () => {
+      const now = Date.now();
+      if (now - lastSliderChartPushMs >= 250) {
+        lastSliderChartPushMs = now;
+        return true;
+      }
+      return false;
+    };
+
+    const bindWattNumericInput = (inputEl, maxWatts, fallbackFn, label, applyFn) => {
+      const commit = () => {
+        const check = sanitizeNumericInput(
+          inputEl.value,
+          0,
+          maxWatts,
+          fallbackFn(),
+          label,
+          0,
+          Boolean(inputEl.validity && inputEl.validity.badInput)
+        );
+        if (check.adjusted) {
+          showValidationNotice(check.notice);
+        } else {
+          hideValidationNotice();
+        }
+        applyFn(check.value, false, true);
+      };
+
+      inputEl.addEventListener("input", () => {
+        const raw = inputEl.value.trim();
+        if (raw === "") return;
+        const val = Number(raw);
+        if (!Number.isFinite(val) || val < 0 || val > maxWatts) {
+          commit();
+          return;
+        }
+        hideValidationNotice();
+        applyFn(Math.round(val), true, shouldPushSliderChartPoint());
+      });
+      inputEl.addEventListener("change", commit);
+      inputEl.addEventListener("blur", commit);
+      inputEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") commit();
+      });
+    };
+
+    // 1. Air Conditioner Controls (Power Switch, Temp Select, Temp Presets, Eco Chip, Watt Slider & Input)
     dom.appliances.ac.toggle.addEventListener("change", () => {
       const ac = state.appliances.ac;
       if (dom.appliances.ac.toggle.checked) {
-        const targetTemp = clamp(
-          ac.lastActiveTempC || APPLIANCE_SPECS.ac.defaultTempC,
-          APPLIANCE_SPECS.ac.minTempC,
-          APPLIANCE_SPECS.ac.maxTempC
-        );
-        setAcTemperature(targetTemp);
+        if (ac.lastActiveWatts > 0 && ac.customWatts) {
+          setAcWatts(ac.lastActiveWatts, false, true);
+        } else {
+          const targetTemp = clamp(
+            ac.lastActiveTempC || APPLIANCE_SPECS.ac.defaultTempC,
+            APPLIANCE_SPECS.ac.minTempC,
+            APPLIANCE_SPECS.ac.maxTempC
+          );
+          setAcTemperature(targetTemp);
+        }
       } else {
-        ac.lastActiveTempC = ac.tempC;
-        if (ac.watts > 0) ac.lastActiveWatts = ac.watts;
-        ac.enabled = false;
-        ac.watts = 0;
-        ac.ecoMode = false;
+        TelemetryEngine.shedApplianceOff("ac", "User Toggle", true);
         updateAll(true);
       }
     });
 
-    dom["btn-ac-temp-down"].addEventListener("click", () => {
-      const ac = state.appliances.ac;
-      const nextTemp = ac.enabled ? ac.tempC - 1 : ac.tempC;
-      setAcTemperature(nextTemp);
-    });
-
-    dom["btn-ac-temp-up"].addEventListener("click", () => {
-      const ac = state.appliances.ac;
-      const nextTemp = ac.enabled ? ac.tempC + 1 : ac.tempC;
-      setAcTemperature(nextTemp);
-    });
-
-    dom["slider-ac-temp"].addEventListener("input", () => {
-      setAcTemperature(Number(dom["slider-ac-temp"].value));
+    dom["select-ac-temp"].addEventListener("change", () => {
+      const selected = dom["select-ac-temp"].value;
+      if (selected !== "custom" && selected !== "off") {
+        setAcTemperature(Number(selected));
+      }
     });
 
     dom.acPresetButtons.forEach((btn) => {
@@ -1895,8 +2497,30 @@
       });
     });
 
+    dom["slider-ac-watts"].addEventListener("input", () => {
+      hideValidationNotice();
+      setAcWatts(Number(dom["slider-ac-watts"].value), false, shouldPushSliderChartPoint());
+    });
+    dom["slider-ac-watts"].addEventListener("change", () => {
+      const val = Number(dom["slider-ac-watts"].value);
+      const lastPt = state.history[state.history.length - 1];
+      const current = TelemetryEngine.computeMetrics();
+      if (!lastPt || Math.round(lastPt.totalWatts) !== Math.round(current.totalWatts)) {
+        setAcWatts(val, false, true);
+      }
+    });
+
+    bindWattNumericInput(
+      dom["input-ac-watts"],
+      APPLIANCE_SPECS.ac.maxWatts,
+      () => (state.appliances.ac.enabled ? state.appliances.ac.watts : 0),
+      "Air Conditioner (W)",
+      setAcWatts
+    );
+
     dom["toggle-ac-eco"].addEventListener("change", () => {
       const ac = state.appliances.ac;
+      const wasEnabled = ac.enabled;
       if (dom["toggle-ac-eco"].checked) {
         if (ac.enabled && ac.tempC < APPLIANCE_SPECS.ac.ecoTempC) {
           ac.preEcoTempC = ac.tempC;
@@ -1909,10 +2533,13 @@
         ac.watts = ecoWatts;
         ac.lastActiveWatts = ecoWatts;
         ac.ecoMode = true;
+        ac.customWatts = false;
+        markAppliancePowerState("ac", wasEnabled, true);
         state.autoShedNotice = null;
+        state.alarmLatchedNotice = null;
         appendTelemetryLog(
           TelemetryEngine.computeMetrics(),
-          "AC switched to 26°C Eco Mode (800 W)",
+          "AC switched to 24°C Eco Mode (800 W)",
           "shed"
         );
         updateAll(true);
@@ -1925,27 +2552,31 @@
       }
     });
 
-    // 2. Refrigerator Controls (Power Switch, Slider, Level 1–5 Buttons)
+    // 2. Refrigerator Controls (Power Switch, Cooling Level Select, Level 1–5 Buttons, Watt Slider & Input)
     dom.appliances.fridge.toggle.addEventListener("change", () => {
       const fridge = state.appliances.fridge;
       if (dom.appliances.fridge.toggle.checked) {
-        const targetLevel = clamp(
-          fridge.lastActiveLevel || APPLIANCE_SPECS.fridge.defaultLevel,
-          APPLIANCE_SPECS.fridge.minLevel,
-          APPLIANCE_SPECS.fridge.maxLevel
-        );
-        setFridgeLevel(targetLevel);
+        if (fridge.lastActiveWatts > 0 && fridge.customWatts) {
+          setFridgeWatts(fridge.lastActiveWatts, false, true);
+        } else {
+          const targetLevel = clamp(
+            fridge.lastActiveLevel || APPLIANCE_SPECS.fridge.defaultLevel,
+            APPLIANCE_SPECS.fridge.minLevel,
+            APPLIANCE_SPECS.fridge.maxLevel
+          );
+          setFridgeLevel(targetLevel);
+        }
       } else {
-        fridge.lastActiveLevel = fridge.level;
-        if (fridge.watts > 0) fridge.lastActiveWatts = fridge.watts;
-        fridge.enabled = false;
-        fridge.watts = 0;
+        TelemetryEngine.shedApplianceOff("fridge", "User Toggle", true);
         updateAll(true);
       }
     });
 
-    dom["slider-fridge-level"].addEventListener("input", () => {
-      setFridgeLevel(Number(dom["slider-fridge-level"].value));
+    dom["select-fridge-level"].addEventListener("change", () => {
+      const selected = dom["select-fridge-level"].value;
+      if (selected !== "custom" && selected !== "off") {
+        setFridgeLevel(Number(selected));
+      }
     });
 
     dom.fridgeLevelButtons.forEach((btn) => {
@@ -1954,17 +2585,51 @@
       });
     });
 
-    // 3. Air Fryer Controls (Power Switch, Food Cooking Presets)
+    dom["slider-fridge-watts"].addEventListener("input", () => {
+      hideValidationNotice();
+      setFridgeWatts(Number(dom["slider-fridge-watts"].value), false, shouldPushSliderChartPoint());
+    });
+    dom["slider-fridge-watts"].addEventListener("change", () => {
+      const val = Number(dom["slider-fridge-watts"].value);
+      const lastPt = state.history[state.history.length - 1];
+      const current = TelemetryEngine.computeMetrics();
+      if (!lastPt || Math.round(lastPt.totalWatts) !== Math.round(current.totalWatts)) {
+        setFridgeWatts(val, false, true);
+      }
+    });
+
+    bindWattNumericInput(
+      dom["input-fridge-watts"],
+      APPLIANCE_SPECS.fridge.maxWatts,
+      () => (state.appliances.fridge.enabled ? state.appliances.fridge.watts : 0),
+      "Refrigerator (W)",
+      setFridgeWatts
+    );
+
+    // 3. Air Fryer Controls (Power Switch, Food Cooking Presets Select & Buttons, Watt Slider & Input)
     dom.appliances.fryer.toggle.addEventListener("change", () => {
       const fryer = state.appliances.fryer;
       if (dom.appliances.fryer.toggle.checked) {
-        const targetPreset =
-          fryer.lastActivePresetId && fryer.lastActivePresetId !== "off"
-            ? fryer.lastActivePresetId
-            : APPLIANCE_SPECS.fryer.defaultOnPresetId;
-        setAirFryerPreset(targetPreset);
+        if (fryer.lastActiveWatts > 0 && fryer.customWatts) {
+          setAirFryerWatts(fryer.lastActiveWatts, false, true);
+        } else {
+          const targetPreset =
+            fryer.lastActivePresetId &&
+            fryer.lastActivePresetId !== "off" &&
+            FRYER_FOOD_PRESETS[fryer.lastActivePresetId]
+              ? fryer.lastActivePresetId
+              : APPLIANCE_SPECS.fryer.defaultOnPresetId;
+          setAirFryerPreset(targetPreset);
+        }
       } else {
         setAirFryerPreset("off");
+      }
+    });
+
+    dom["select-fryer-preset"].addEventListener("change", () => {
+      const selected = dom["select-fryer-preset"].value;
+      if (selected !== "custom") {
+        setAirFryerPreset(selected);
       }
     });
 
@@ -1973,6 +2638,27 @@
         setAirFryerPreset(btn.dataset.fryerPreset);
       });
     });
+
+    dom["slider-fryer-watts"].addEventListener("input", () => {
+      hideValidationNotice();
+      setAirFryerWatts(Number(dom["slider-fryer-watts"].value), false, shouldPushSliderChartPoint());
+    });
+    dom["slider-fryer-watts"].addEventListener("change", () => {
+      const val = Number(dom["slider-fryer-watts"].value);
+      const lastPt = state.history[state.history.length - 1];
+      const current = TelemetryEngine.computeMetrics();
+      if (!lastPt || Math.round(lastPt.totalWatts) !== Math.round(current.totalWatts)) {
+        setAirFryerWatts(val, false, true);
+      }
+    });
+
+    bindWattNumericInput(
+      dom["input-fryer-watts"],
+      APPLIANCE_SPECS.fryer.maxWatts,
+      () => (state.appliances.fryer.enabled ? state.appliances.fryer.watts : 0),
+      "Air Fryer (W)",
+      setAirFryerWatts
+    );
 
     // Load-Shedding & Protection Control Banner Actions
     dom["auto-shed-toggle"].addEventListener("change", () => {
@@ -2030,28 +2716,43 @@
       state.alarmLatchedNotice = null;
       state.alarmDismissed = false;
 
-      // AC -> 22°C (1,900 W)
+      const useMaxDemo = state.config.thresholdWatts >= 3280;
+      if (state.config.thresholdWatts >= 4460) {
+        state.config.thresholdWatts = DEFAULT_CONFIG.thresholdWatts;
+      }
+
+      const demoTemp = useMaxDemo && state.config.thresholdWatts >= 3280 ? 20 : 22;
+      const demoLevel = useMaxDemo && state.config.thresholdWatts >= 3280 ? 5 : 3;
+      const demoPreset = useMaxDemo && state.config.thresholdWatts >= 3280 ? "steak" : "chicken";
+
+      // AC -> 22°C Default (1,400 W), or 20°C (2,300 W) if threshold >= 3,280 W
       state.appliances.ac.enabled = true;
       state.appliances.ac.ecoMode = false;
-      state.appliances.ac.tempC = 22;
-      state.appliances.ac.lastActiveTempC = 22;
-      state.appliances.ac.preEcoTempC = 22;
-      state.appliances.ac.watts = AC_TEMP_PRESETS[22].watts;
-      state.appliances.ac.lastActiveWatts = AC_TEMP_PRESETS[22].watts;
+      state.appliances.ac.customWatts = false;
+      state.appliances.ac.tempC = demoTemp;
+      state.appliances.ac.lastActiveTempC = demoTemp;
+      state.appliances.ac.preEcoTempC = demoTemp;
+      state.appliances.ac.watts = AC_TEMP_PRESETS[demoTemp].watts;
+      state.appliances.ac.lastActiveWatts = AC_TEMP_PRESETS[demoTemp].watts;
 
-      // Refrigerator -> Level 2 (180 W)
+      // Refrigerator -> Level 3 Default (180 W), or Level 5 (360 W) if threshold >= 3,280 W
       state.appliances.fridge.enabled = true;
-      state.appliances.fridge.level = 2;
-      state.appliances.fridge.lastActiveLevel = 2;
-      state.appliances.fridge.watts = FRIDGE_LEVEL_PRESETS[2].watts;
-      state.appliances.fridge.lastActiveWatts = FRIDGE_LEVEL_PRESETS[2].watts;
+      state.appliances.fridge.customWatts = false;
+      state.appliances.fridge.level = demoLevel;
+      state.appliances.fridge.lastActiveLevel = demoLevel;
+      state.appliances.fridge.watts = FRIDGE_LEVEL_PRESETS[demoLevel].watts;
+      state.appliances.fridge.lastActiveWatts = FRIDGE_LEVEL_PRESETS[demoLevel].watts;
 
-      // Air Fryer -> Potato / Fries (1,500 W) => 3,580 W total
+      // Air Fryer -> Chicken (1,700 W) as last-opened appliance => 3,280 W total (or Steak 1,800 W => 4,460 W)
       state.appliances.fryer.enabled = true;
-      state.appliances.fryer.presetId = "fries";
-      state.appliances.fryer.lastActivePresetId = "fries";
-      state.appliances.fryer.watts = FRYER_FOOD_PRESETS.fries.watts;
-      state.appliances.fryer.lastActiveWatts = FRYER_FOOD_PRESETS.fries.watts;
+      state.appliances.fryer.customWatts = false;
+      state.appliances.fryer.presetId = demoPreset;
+      state.appliances.fryer.lastActivePresetId = demoPreset;
+      state.appliances.fryer.watts = FRYER_FOOD_PRESETS[demoPreset].watts;
+      state.appliances.fryer.lastActiveWatts = FRYER_FOOD_PRESETS[demoPreset].watts;
+
+      state.openOrder = ["ac", "fridge", "fryer"];
+      state.lastOpenedAppliance = "fryer";
 
       updateAll(true);
     });
@@ -2085,7 +2786,9 @@
         100,
         260,
         DEFAULT_CONFIG.voltageRef,
-        "Line Voltage Reference"
+        "Line Voltage Reference",
+        0,
+        Boolean(dom["config-voltage"].validity && dom["config-voltage"].validity.badInput)
       );
       if (check.adjusted) {
         showValidationNotice(check.notice);
@@ -2114,7 +2817,9 @@
         200,
         10000,
         DEFAULT_CONFIG.thresholdWatts,
-        "Overload Threshold"
+        "Overload Threshold",
+        0,
+        Boolean(dom["config-threshold"].validity && dom["config-threshold"].validity.badInput)
       );
       if (check.adjusted) {
         showValidationNotice(check.notice);
@@ -2162,7 +2867,9 @@
         OVERLOAD_DELAY_MIN,
         OVERLOAD_DELAY_MAX,
         DEFAULT_CONFIG.overloadDelaySec,
-        "Overload Alarm Delay (sec)"
+        "Overload & Auto-Eco Delay Timer (s)",
+        0,
+        Boolean(dom["config-overload-delay"].validity && dom["config-overload-delay"].validity.badInput)
       );
       if (check.adjusted) {
         showValidationNotice(check.notice);
@@ -2208,7 +2915,8 @@
         TARIFF_MAX,
         DEFAULT_CONFIG.tariffRate,
         "Electricity Tariff (AED/kWh)",
-        2
+        2,
+        Boolean(dom["config-tariff"].validity && dom["config-tariff"].validity.badInput)
       );
       if (check.adjusted) {
         showValidationNotice(check.notice);
@@ -2314,7 +3022,7 @@
     const initialMetrics = TelemetryEngine.computeMetrics();
     appendTelemetryLog(
       initialMetrics,
-      "Simulation Initialized (NORMAL · AC 24°C, Fridge Level 2, Air Fryer OFF)",
+      "Simulation Initialized (NORMAL · AC 22°C, Fridge Level 3, Air Fryer OFF)",
       "normal"
     );
     updateAll(true);

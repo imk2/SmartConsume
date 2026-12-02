@@ -1,6 +1,7 @@
 # SmartIOT — Smart Energy Monitoring & Load-Shedding Dashboard
 
-**Live Demo:** [https://imk2.github.io/SmartConsume/](https://imk2.github.io/SmartConsume/) *(GitHub Pages)*
+**Live Demo:** [https://imk2.github.io/SmartConsume/](https://imk2.github.io/SmartConsume/) *(GitHub Pages)*  
+**GitHub Repository:** [https://github.com/imk2/SmartConsume](https://github.com/imk2/SmartConsume)
 
 A zero-dependency, browser-based IoT simulation dashboard for monitoring household electricity consumption across three high-impact appliances (**Air Conditioner**, **Refrigerator**, and **Air Fryer**) and preventing circuit overloads through an automated **Virtual Eco-Relay** load-shedding controller.
 
@@ -28,28 +29,27 @@ Built strictly with **plain HTML5, CSS3, and vanilla JavaScript** (`index.html`,
 
 ## Project Purpose
 
-Residential circuits frequently experience peak-demand overloads when heavy inductive and heating loads run simultaneously. **SmartIOT** demonstrates core IoT sensing, edge decision logic, user-configurable telemetry parameters (**CLO7**), and protocol/hardware abstraction (**CLO4**) in an interactive local dashboard with physical appliance controls:
+Residential circuits frequently experience peak-demand overloads when heavy inductive and heating loads run simultaneously. **SmartIOT** demonstrates core IoT sensing, edge decision logic, user-configurable telemetry parameters (**CLO7**), and protocol/hardware abstraction (**CLO4**) in an interactive local dashboard with realistic physical appliance controls synced to wattage:
 
-- **Air Conditioner (`20°C – 24°C + 26°C Eco Mode`):** Controlled via `-` / `+` buttons, a temperature slider, and quick preset pills (plus an **OFF** switch -> `0 W`):
-  - `26°C (Eco Mode)` -> `800 W` *(Default target of "Set AC to Eco Mode <= 800 W")*
-  - `24°C (Default)` -> `1,400 W`
-  - `23°C` -> `1,650 W`
-  - `22°C` -> `1,900 W`
-  - `21°C` -> `2,200 W`
-  - `20°C (Max Cool)` -> `2,500 W`
-- **Refrigerator (`Level 1 – Level 5`, Continuous Duty):** Controlled via Level 1–5 preset buttons and a 5-step slider (plus an **OFF** switch -> `0 W`):
-  - `Level 1 (Mild Cool)` -> `120 W`
-  - `Level 2 (Standard / Default)` -> `180 W`
-  - `Level 3 (Medium Cold)` -> `250 W`
-  - `Level 4 (Extra Cold)` -> `320 W`
-  - `Level 5 (Max Freeze)` -> `400 W`
-- **Air Fryer (Food Cooking Presets):** Controlled via food mode preset buttons (selecting any food automatically switches the Air Fryer **ON**; selecting `Off / Standby` or toggling **OFF** sets `0 W`):
+- **Air Conditioner (`24°C – 20°C`):** Controlled via a temperature dropdown, quick preset buttons, a synced wattage slider (`0 – 2,500 W`), numeric watt input, `Eco 24°C` toggle chip, and an **OFF** switch (`0 W`):
+  - `24°C (Eco)` -> `800 W` *(Default target of "Set AC to 24°C Eco (800 W)")*
+  - `23°C` -> `1,100 W`
+  - `22°C (Default)` -> `1,400 W`
+  - `21°C` -> `1,850 W`
+  - `20°C (Max Cool)` -> `2,300 W`
+- **Refrigerator (`Level 1 – Level 5`, Continuous Duty):** Controlled via a cooling level dropdown, Level 1–5 preset buttons, a synced wattage slider (`0 – 400 W`), numeric watt input, and an **OFF** switch (`0 W`):
+  - `Level 1 (Light Cool)` -> `100 W` *(Priority Auto-Eco secondary target)*
+  - `Level 2` -> `140 W`
+  - `Level 3 (Default)` -> `180 W`
+  - `Level 4` -> `260 W`
+  - `Level 5 (Max Freeze)` -> `360 W`
+- **Air Fryer (Food Cooking Presets):** Controlled via a food preset dropdown, cooking mode preset buttons, a synced wattage slider (`0 – 1,800 W`), numeric watt input, and an **OFF** switch (selecting any food preset automatically turns the Air Fryer **ON** if it was OFF; selecting `Off / Standby` or toggling **OFF** sets `0 W`):
   - `Off / Standby` -> `0 W`
-  - `Reheat / Warm (160°C)` -> `900 W`
-  - `Vegetables (180°C)` -> `1,200 W`
-  - `Potato / Fries (190°C)` -> `1,500 W`
-  - `Chicken / Wings (200°C)` -> `1,700 W`
-  - `Steak / Grill (200°C)` -> `1,800 W`
+  - `Reheat` -> `900 W`
+  - `Fish / Seafood` -> `1,200 W`
+  - `Potato / Fries` -> `1,500 W`
+  - `Chicken` -> `1,700 W`
+  - `Steak / Meat` -> `1,800 W`
 
 ---
 
@@ -70,7 +70,7 @@ ZMPT101B AC Voltage Sensor         (script.js TelemetryEngine)        Simulated 
    - Reads manual user controls or generates bounded stochastic load fluctuations at the selected sampling interval (`1s`, `2s`, or `5s`).
    - Computes total active power in Watts (`W`) and Kilowatts (`kW`), derives line current (`I = P / V`), evaluates threshold zones, and drives the Virtual Eco-Relay.
 3. **Modeled Communication Protocol (`Wi-Fi / MQTT`):**
-   - Formats live readings into a structured JSON telemetry payload on topic `home/smartiot/esp32-node-01/telemetry` (inspectable and copyable in the UI) including active AC temperature (`°C`), Refrigerator cooling level (`1–5`), Air Fryer food preset, and overload timer countdown (`overload_delay_s`, `overload_countdown_s`, `overload_phase`) without sending traffic over a network.
+   - Formats live readings into a structured JSON telemetry payload on topic `home/smartiot/esp32-node-01/telemetry` (inspectable and copyable in the UI) including active AC temperature (`°C`), Refrigerator cooling level (`1–5`), Air Fryer food preset, most recently switched-ON appliance (`last_opened_appliance`), mute state (`alarm_muted`), and overload timer countdown (`overload_delay_s`, `overload_countdown_s`, `overload_phase`) without sending traffic over a network.
 
 ---
 
@@ -84,11 +84,11 @@ Inside the **IoT Sensor Configuration** panel, users can configure:
 | **Sampling Interval** | `1s`, `2s`, `5s` | `2s` | Controls how frequently Live Auto-Simulation samples and updates telemetry & charts. |
 | **Line Voltage Reference** | `100 – 260 V AC` | `230 V` | Voltage reference used to compute derived line current (`I = P / V`). |
 | **Overload Threshold** | `200 – 10,000 W` | `3,000 W` | Maximum allowable circuit load before triggering the overload delay countdown (`Total > Threshold`). |
-| **Overload Alarm Delay** | `5s`, `10s`, `15s` presets or `1 – 60 s` numeric input | `10 s` | Live-configurable delay timer for sustained overload before triggering the audible dual-tone alarm and Virtual Eco-Relay. |
+| **Overload & Auto-Eco Delay Timer (s)** | `5s`, `10s` presets or `1 – 60 s` custom numeric input | `5 s` | Live-configurable delay timer for sustained overload before triggering the repeating double-beep alarm and Priority Auto-Eco load-shedding. |
 | **Electricity Tariff** | `0.01 – 2.00 AED/kWh` | `0.29 AED/kWh` | Configurable energy tariff with DEWA residential slab presets (incl. `0.06` fuel surcharge): **Green (`0.29`)**, **Yellow (`0.34`)**, **Orange (`0.38`)**, **Red (`0.44`)**, or **Custom**. |
-| **Auto Load-Shedding** | `ON` / `OFF` | `OFF` | Enables automatic Virtual Eco-Relay intervention when sustained overload exceeds the configured delay timer. |
+| **Auto Load-Shedding** | `ON` / `OFF` | `OFF` | Enables Priority Auto-Eco intervention after the delay timer expires: keeps the last-opened appliance ON and steps other appliances into Eco Mode (`AC 24°C Eco` -> `Fridge Level 1`) to restore load `<= Limit`. |
 
-Additionally, the **Load-Shedding & Protection Control** banner provides **Mute / Unmute Alarm** and **Test Beep** buttons (which also unlock the browser Web Audio API `AudioContext` on interaction).
+Additionally, **Mute Alarm / Unmute Alarm** toggle buttons in the top header, **Load-Shedding & Protection Control** banner, and overload alert banner silence the audible double-beep while preserving the visual `OVERLOAD ALERT` and logging mute/unmute events immediately (alongside a **Test Beep** button that unlocks the browser Web Audio API `AudioContext` and plays the same double-beep pulse).
 
 ---
 
@@ -115,15 +115,18 @@ $$\text{Projected Monthly Cost (AED/mo)} = \frac{\text{Total W}}{1000} \times 24
 | `Total > Threshold` *(Phase 1: 0s to Delay)* | `OVERLOAD WARNING` | `OFF` *(Countdown)* | `STANDBY` *(Armed)* | **Amber/Red Countdown** (`Overload`) |
 | `Total > Threshold` *(Phase 2: > Delay)* | `OVERLOAD ALERT` | `ON` | `ACTIVE` | **Red Alarm Banner + Beep** (`Overload`) |
 
-### 3. Configurable Overload Delay, Web Audio Beep & Virtual Eco-Relay Action
+### 3. Configurable Overload Delay, Repeating Double-Beep Alarm & Priority Auto-Eco Action
 When `Total Consumption > Overload Threshold` (default `3,000 W`):
-- **Phase 1 — Countdown Warning (`0s` up to configured delay, default `10s`):**
-  - Displays a live amber/red countdown banner (`"OVERLOAD DETECTED (... W > ... W) — Alarm & Eco-Relay triggering in Xs..."`) ticking down every second.
-  - If load drops back `<= Threshold` before the countdown reaches `0`, the timer cancels and resets cleanly.
+- **Phase 1 — Countdown Warning (`0s` up to configured delay, default `5s`):**
+  - Displays a live countdown in the **System Status** KPI card, **Load-Shedding & Protection Control** banner, and fixed top warning bar (`"OVERLOAD DETECTED (... W > ... W) — waiting 5s before alarm & auto-eco..."`) ticking down every second.
+  - If load drops back `<= Threshold` before the countdown reaches `0`, the timer cancels cleanly without triggering the alarm and logs the cancellation.
 - **Phase 2 — Sustained Overload Alarm (`> configured delay` seconds):**
-  1. Plays a repeating electronic dual-tone beep alarm (`880 Hz / 660 Hz` via browser Web Audio API `OscillatorNode`, zero external audio files) until load drops `<= Threshold` or the user clicks **Mute** / **Acknowledge**.
-  2. Displays a prominent red alarm banner (`"ALARM: Circuit overload exceeded [Limit] W for [X] seconds! Shedding non-essential load."`).
-  3. Flips **Overload Alert** to `ON`, activates **Virtual Eco-Relay** (in **Auto Load-Shedding** mode, automatically switches the **Air Fryer OFF** first, and if still overloaded sets the **Air Conditioner to 26°C Eco Mode (`800 W`)**), and records a timestamped entry in the **IoT Telemetry & Action Log** table.
+  1. Plays a crisp double-beep ("beep-beep") pulse (`920 Hz`, `0.14 s` at `0 s` and `0.22 s` via browser Web Audio API `OscillatorNode`, zero external audio files) repeating every `1.4 seconds` (`1,400 ms`) until the user clicks **Mute Alarm** or total load returns `<= Threshold`.
+  2. Displays a prominent red **OVERLOAD ALERT** message in the top alarm banner, **System Status** / **Overload Alert** cards, and **Load-Shedding** banner, and logs the timer expiration in the **IoT Telemetry & Action Log**. Clicking **Mute Alarm** silences only the audio while keeping the visual alert active and appending a timestamped mute entry (e.g., `"Alarm Muted by User (Overload Active)"`).
+  3. **Priority Auto-Eco Action on Other Appliances:** Tracks the most recently switched-ON (**"Last Opened"**) appliance. When **Auto Load-Shedding** is `ON` and turning ON the newest appliance pushes `Total > Limit`:
+     - Keeps the newly opened appliance running at its chosen setting and first steps the **Air Conditioner to `24°C` Eco Mode (`800 W`)** if it is ON and above `800 W`.
+     - If total power is still `> Limit`, steps the **Refrigerator down to `Level 1` (`100 W`)**.
+     - Only turns OFF the newly opened appliance as a last resort if total load still exceeds the limit after eco-throttling the other appliances, recording the exact live action in the **IoT Telemetry & Action Log** (e.g., `"Auto-Eco after 5s: Kept Air Fryer ON (Chicken 1,700 W), set AC to 24°C Eco (800 W)"`).
 
 ---
 
@@ -167,12 +170,19 @@ SmartIOT/
 
 ---
 
-## Quick Verification Walkthrough
+## Verification Test Cases (TC-01 to TC-04)
 
-1. **Normal State:** On load (`AC 24°C = 1,400 W` + `Fridge Level 2 = 180 W` + `Air Fryer Off = 0 W` = `1,580 W`), verify **Status = `NORMAL`**, **Overload Alert = `OFF`**, and **Virtual Eco-Relay = `STANDBY`** (Green badges).
-2. **Exact Boundary (`3,000 W`):** Set AC = `24°C (1,400 W)`, Fridge = `Level 5 (400 W)`, Air Fryer = `Vegetables 180°C (1,200 W)` (`Total = 3,000 W`). Verify badges turn **Yellow (`Near Threshold >= 85%`)** while **Status remains `NORMAL`**, **Alert remains `OFF`**, and no countdown starts.
-3. **Overload Countdown, Dual-Tone Alarm & Load-Shedding (`3,580 W`):** Click **Demo Overload** (`AC 22°C = 1,900 W` + `Fridge Level 2 = 180 W` + `Air Fryer Potato / Fries = 1,500 W` = `3,580 W > 3,000 W`). Watch the Phase 1 live countdown timer (`10s -> 1s`), test **Cancel Early** (e.g. click `26°C Eco` before `0s`), or let Phase 2 trigger the `880 Hz / 660 Hz` Web Audio alarm, red banner, **OVERLOAD ALERT = ON**, and **Auto Load-Shedding** / **IoT Telemetry & Action Log** events. Use **Test Beep** and **Mute / Unmute Alarm** in the Load-Shedding banner to test audio anytime.
-4. **CLO7 Delay & Input Validation:** Test the `5s` / `10s` / `15s` delay presets or enter an out-of-range value (e.g. `120` in Overload Alarm Delay or `30` in Line Voltage) to verify automatic clamping and the inline validation banner.
+1. **TC-01 — Normal State (`1,580 W`):** On load (`AC 22°C = 1,400 W` + `Fridge Level 3 = 180 W` + `Air Fryer Off = 0 W` = `1,580 W`), verify **Status = `NORMAL`**, **Overload Alert = `OFF`**, and **Virtual Eco-Relay = `STANDBY`** (Green badges), with `6.87 A @ 230 V` and `0.46 AED/hr` (`329.90 AED/mo`).
+2. **TC-02 — Exact Boundary (`3,000 W`):** Set AC = `23°C (1,100 W)`, Fridge = `Level 1 (100 W)`, Air Fryer = `Steak / Meat (1,800 W)` (`Total = 3,000 W`). Verify badges turn **Yellow (`Near Threshold >= 85%`)** while **Status remains `NORMAL`**, **Alert remains `OFF`**, and no countdown starts.
+3. **TC-03 — Overload Countdown, 1.4s Double-Beep Alarm & Mute Logging (`3,280 W`):** Click **Demo Overload** (`AC 22°C = 1,400 W` + `Fridge Level 3 = 180 W` + `Air Fryer Chicken = 1,700 W` = `3,280 W > 3,000 W`). Watch the Phase 1 live countdown (`5s -> 1s`), test **Cancel Early** (e.g., click `24°C Eco` before `0s`), or let Phase 2 trigger the repeating `1.4s` Web Audio double-beep ("beep-beep"), **OVERLOAD ALERT = ON**, and **Mute Alarm** logging (`"Alarm Muted by User (Overload Active)"`) while keeping the visual alert active.
+4. **TC-04 — Priority Auto-Eco Action (`3,280 W -> 2,680 W`):** Toggle **Auto Load-Shedding** `ON`, keep AC (`22°C`, `1,400 W`) and Fridge (`Level 3`, `180 W`) running, and select Air Fryer **Chicken (`1,700 W`)** (`Last Opened` badge on Air Fryer). After the `5s` timer expires, verify Air Fryer stays ON (`1,700 W`), AC steps to `24°C Eco (800 W)`, total stabilizes at `2,680 W <= 3,000 W`, and the **IoT Telemetry & Action Log** records the exact Auto-Eco action.
+5. **CLO7 Delay & Input Validation:** Test the `5s` / `10s` presets or enter an out-of-range value (e.g., `0` or `120` in Overload & Auto-Eco Delay Timer, or `30` in Line Voltage) to verify safe clamping (no `NaN` values) and the inline validation banner.
+
+---
+
+## AI Development Tools
+
+- **VS Code + Google Antigravity CLI & GitHub Copilot:** Used for iterative architecture, Web Audio double-beep synthesis, Priority Auto-Eco state machine refinement, and documentation alignment.
 
 ---
 
@@ -189,4 +199,3 @@ SmartIOT/
 - **Physical Solid-State Relay (SSR) Actuation:** Connect an opto-isolated relay module to ESP32 GPIO pins to physically switch non-essential high-draw outlets or send IR/smart-plug Eco commands to the AC.
 - **Live MQTT & Time-Series Backend:** Publish TLS-secured telemetry (`MQTTS`) to a Mosquitto or EMQX broker feeding **Node-RED**, **InfluxDB**, and **Grafana** for multi-day `kWh` energy tracking and billing analytics.
 - **Browser Persistence & Export:** Add `localStorage` persistence and CSV/JSON export for the Telemetry & Action Log.
-# SmartConsume
