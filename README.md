@@ -133,12 +133,12 @@ When `Total Consumption > Overload Threshold` (default `3,000 W`):
 ## Project File Structure
 
 ```text
-SmartIOT/
+SmartConsume/
 ├── index.html                  # Semantic dashboard layout, SVG power gauge, appliance cards, CLO4/CLO7 panels, and log table
 ├── style.css                   # Responsive dark dashboard styling, color-coded badges, gauge & table styles
 ├── script.js                   # Simulation engine, input validation, overload/Eco-Relay logic, canvas chart, and MQTT JSON builder
 ├── README.md                   # Project documentation, architecture overview, and usage instructions
-└── SmartIOT_Lab_Report.pdf     # Final lab submission PDF report (companion submission deliverable)
+└── Ahmad_ApplianceGroupIoTproject.pdf  # Final lab submission PDF report (companion submission deliverable)
 ```
 
 *(Note: Ensure `index.html`, `style.css`, and `script.js` remain in the same directory when running locally.)*
@@ -149,7 +149,7 @@ SmartIOT/
 
 ### Option 1: Directly in Any Web Browser (Fastest)
 1. Download or clone this repository to your computer.
-2. Open the project folder (`SmartIOT/`).
+2. Open the project folder (`SmartConsume/`).
 3. Double-click **`index.html`** (or right-click **Open With** -> Chrome, Firefox, Edge, or Safari).
    - Because `script.js` uses classic `<script defer>` loading with no external modules or network calls, it runs immediately over `file://`.
 
